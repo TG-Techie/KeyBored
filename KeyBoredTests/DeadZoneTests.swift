@@ -10,8 +10,7 @@ import Testing
 
 /// **Every point on the keyboard belongs to a key.**
 ///
-/// Reported 2026-09-06: "Has dead zones where tapping doesn't trigger a key which is just
-/// incorrect... Every tap should trigger a key press". It is the principle the source book
+/// A reported defect was that taps in the gaps between keys did nothing. It is the principle the source book
 /// for this project is about — the drawn cap is not the touch target, and stock's caps are
 /// drawn inset inside regions that tile the whole surface, so the 18px between two caps
 /// and the 33px between two rows belong to somebody.
@@ -55,7 +54,13 @@ func everyPointOnTheKeyboardResolvesToAKey(width: CGFloat) {
     width: width, lexicon: EnglishLexicon.make(), document: DeadZoneSink())
   let view = KeyboardView(
     frame: CGRect(x: 0, y: 0, width: width, height: StockMetrics.totalHeight(forWidth: width)))
-  view.apply(controller, needsNextKeyboard: false)
+  // Said rather than inherited: the paste button is the second view allowed to take a
+  // touch of its own, and it appears when the machine running the tests happens to have
+  // something on its clipboard. Left unsaid, this sweep would pass or fail by what the
+  // developer last copied. The claim it makes is about the keys, and the strip's own
+  // exception is `theStripBelongsToThePasteButtonWhileItIsOffered`.
+  view.barRule = BarRule(clipboard: StubClipboard(hasText: false))
+  view.apply(controller)
   view.layoutIfNeeded()
 
   // Exclusive at the far edges, because `CGRect.contains` is: a point at exactly maxX or
@@ -102,9 +107,19 @@ func everyPointOnTheKeyboardResolvesToAKey(width: CGFloat) {
 
 /// A document that swallows everything, so the view can be built without a host.
 private final class DeadZoneSink: TextDocument {
-  var text = ""
-  var textBeforeInput: String? { text }
+  private var contents = DocumentContents()
+
+  var text: String {
+    get { contents.text }
+    set { contents.replaceAll(with: newValue) }
+  }
+
+  var textBeforeInput: String? { contents.before }
   var traits: DocumentTraits = .unspecified
-  func insertText(_ text: String) { self.text.append(text) }
-  func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+
+  func insertText(_ text: String) { contents.insert(text) }
+  func deleteBackward() { contents.deleteBackward() }
+  func moveCursor(byCharacterOffset offset: Int) {
+    contents.moveCursor(byCharacterOffset: offset)
+  }
 }

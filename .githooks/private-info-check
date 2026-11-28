@@ -1,0 +1,54 @@
+#!/bin/sh
+# Copyright 2026 Jonah Y-M (@TG-Techie) <jonah@tg-techie.com>
+# Licensed under the MIT License. See LICENSE at the repository root.
+# This file is permitted to be edited by AI models and agents.
+#
+# Reads text on stdin and fails, naming each offending line, if it carries information that
+# belongs to one machine or to a private record rather than to the project. `pre-commit` runs
+# it over every line a commit adds; `commit-msg` runs it over the message. Not a commit is made
+# that carries them — in this repository, private or public, local or pushed.
+#
+# What it rejects, and why each is here:
+#   - a home directory or temporary path (`/Users/<name>`, `/home/<name>`, `/private/var`,
+#     `/var/folders`, `/private/tmp`): it names a person and a machine;
+#   - a device or simulator identifier (an upper-case UUID): it names one machine's devices;
+#   - an agent session link (`claude.ai/code/session`, a `Claude-Session:` trailer);
+#   - a message-store reference (`rowid`);
+#   - a Tailscale host name (`*.ts.net`);
+#   - the signing team id, read from the export options file when this machine has one,
+#     so the id itself is never written down here.
+#
+# Patterns that are private in themselves — names, for instance — cannot be listed in a
+# tracked file without publishing them. Put those one extended regular expression per line in
+# `.git/info/private-patterns`, which git never tracks, and they are checked as well.
+
+set -u
+
+label="$1"
+input=$(cat)
+
+patterns='/Users/[^/[:space:]]+|/home/[^/[:space:]]+|/private/(var|tmp)/|/var/folders/'
+patterns="$patterns"'|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}'
+patterns="$patterns"'|claude\.ai/code/session|^Claude-Session:|rowid|\.ts\.net'
+
+options="$HOME/.config/keybored/ExportOptions-upload.plist"
+if [ -f "$options" ]; then
+  team=$(plutil -extract teamID raw "$options" 2>/dev/null)
+  [ -n "$team" ] && patterns="$patterns|$team"
+fi
+
+local_patterns="$(git rev-parse --git-common-dir)/info/private-patterns"
+if [ -f "$local_patterns" ]; then
+  while IFS= read -r p; do
+    [ -n "$p" ] && patterns="$patterns|$p"
+  done < "$local_patterns"
+fi
+
+hits=$(printf '%s\n' "$input" | grep -n -E -- "$patterns")
+if [ -n "$hits" ]; then
+  echo "private-info-check: $label carries machine-specific or private information:" >&2
+  printf '%s\n' "$hits" | cut -c1-160 >&2
+  echo "Take it out, or keep it in an untracked file. AGENTS.md, \"Nothing machine-specific is committed\"." >&2
+  exit 1
+fi
+exit 0

@@ -223,7 +223,7 @@ private func neighborhoods(_ points: [CGPoint], _ matcher: ConstellationMatcher)
 
 /// A word the user actually typed is never replaced, however close a candidate sits.
 ///
-/// Reported 2026-09-06: `editing` going in as `doting`, and a trailing `s` dropped to leave
+/// Reported in use: `editing` going in as `doting`, and a trailing `s` dropped to leave
 /// another word entirely. The commit rule asked only whether a candidate was within the
 /// slack, and a candidate that close can be a different real word — nothing in the cost
 /// separates a typo from a correctly typed word, because accurate fingers put both in the
@@ -264,7 +264,7 @@ private func neighborhoods(_ points: [CGPoint], _ matcher: ConstellationMatcher)
   #expect(EnglishLexicon.words().count == 75_646)
 
   // The words that were missing from the list this replaced, and the reason it was
-  // replaced: he typed them and the keyboard corrected them into other words.
+  // replaced: they were typed and the keyboard corrected them into other words.
   for word in ["editing", "edited", "edits", "cats", "walked", "running"] {
     #expect(EnglishLexicon.words().contains(word), "\(word) is missing from the list")
   }
@@ -367,9 +367,9 @@ func anExactTieKeepsWhatWasTyped(typed: String) {
   }
   // The premise: these are ties rather than comfortable wins, so the test would pass
   // vacuously if the costs ever moved. Assert the premise, not just the outcome.
-  let slack = matcher.literalCost(for: word.neighborhoods)
-    + Tuning.correctionSlackPerTap * Double(word.tapCount)
-  let best = matcher.candidates(for: word.neighborhoods, limit: 1).first
+  let slack = matcher.literalCost(for: word.constellation!)
+    + Autocorrection.standard.policy!.slackPerTap * Double(word.characterCount)
+  let best = matcher.candidates(for: word.constellation!, limit: 1).first
   #expect(best != nil)
   #expect(
     abs((best?.cost ?? .nan) - slack) < 1e-9,
@@ -397,29 +397,30 @@ func aOneKeySlipStillCorrectsAndNotOnATie(typed: String, intended: String) {
   for neighborhood in neighborhoods(perfectTaps(typed, matcher.geometry), matcher) {
     word.append(neighborhood)
   }
-  let slack = matcher.literalCost(for: word.neighborhoods)
-    + Tuning.correctionSlackPerTap * Double(word.tapCount)
-  let best = matcher.candidates(for: word.neighborhoods, limit: 1).first
+  let slack = matcher.literalCost(for: word.constellation!)
+    + Autocorrection.standard.policy!.slackPerTap * Double(word.characterCount)
+  let best = matcher.candidates(for: word.constellation!, limit: 1).first
   #expect(
     (best?.cost ?? .infinity) < slack - 0.25,
     "\(typed) now wins by less than a quarter unit and is near the tie boundary")
   #expect(Predictor(matcher: matcher).commit(for: word) == .correction(intended))
 }
 
-/// **A correction may re-read a tap; it may not invent one or throw one away.**
+/// **At the default level, a correction may re-read a tap in a word of any length, and may
+/// suppose a tap dropped, doubled or swapped only in a long one.**
 ///
 /// The whole measured set in one assertion, because the deliverable is the rule and not
-/// the five words Jonah named. At dead-centre taps every one of the sixteen one-key-slip
+/// the five words that were named. At dead-centre taps every one of the sixteen one-key-slip
 /// fixtures reaches its word with zero edits, and every edit-carrying candidate in the
-/// non-word set is junk — so the edit count separates the two exactly, and the boundary
-/// stops buying edits at any word length. SPEC.md Appendix A.29.
+/// non-word set is junk and eight taps or shorter — which is why `.standard` buys an edit
+/// only from nine taps. SPEC.md Appendix A.29 and A.98.
 ///
 /// The four exceptions are named rather than omitted. `np` → `no`, `pw` → `ow`,
 /// `sry` → `dry` and `keybored` → `keynoted` are edit-free substitutions costing the same
 /// as a genuine slip at the same length, so nothing in this scorer can tell them from the
 /// corrections above that must keep firing. They are a limit of the rule and are listed
 /// here so the next reader does not mistake them for something this test missed.
-@Test func theBoundaryNeverBuysAnEdit() {
+@Test func theDefaultBuysNoEditInAShortWord() {
   let matcher = makeMatcher()
   let predictor = Predictor(matcher: matcher)
 
@@ -443,10 +444,14 @@ func aOneKeySlipStillCorrectsAndNotOnATie(typed: String, intended: String) {
     #expect(commit(typed) == .literal(typed), "\(typed) was rewritten")
   }
 
-  // The four this rule does not reach, asserted as they actually behave so that the day
+  // `np` and `pw` were asserted here as corrections until 2026-09-10: their best reading
+  // sat at 0.9999999999999997 against a slack of 1.0, a tie in arithmetic that the raw
+  // comparison read as a win. The commit rule now compares on the cost grid, so they are
+  // the ties they always were and stand. `anArithmeticTieIsATie` holds the reason.
+  #expect(commit("np") == .literal("np"))
+  #expect(commit("pw") == .literal("pw"))
+  // The two this rule does not reach, asserted as they actually behave so that the day
   // one of them changes is a day this test fails and someone reads why.
-  #expect(commit("np") == .correction("no"))
-  #expect(commit("pw") == .correction("ow"))
   #expect(commit("sry") == .correction("dry"))
   #expect(commit("keybored") == .correction("keynoted"))
 
@@ -469,7 +474,7 @@ func aOneKeySlipStillCorrectsAndNotOnATie(typed: String, intended: String) {
     for neighborhood in neighborhoods(perfectTaps(typed, matcher.geometry), matcher) {
       word.append(neighborhood)
     }
-    let best = matcher.candidates(for: word.neighborhoods, limit: 1).first
+    let best = matcher.candidates(for: word.constellation!, limit: 1).first
     #expect(best?.edits == 0, "\(typed) now reaches its word through an edit")
   }
 }
@@ -519,7 +524,7 @@ func aOneKeySlipStillCorrectsAndNotOnATie(typed: String, intended: String) {
             y: key.center.y + key.frame.height * fy))!)
     }
     #expect(
-      matcher.literal(for: word.neighborhoods) == typed,
+      matcher.literal(for: word.constellation!) == typed,
       "the offsets moved \(typed) onto different keys")
     #expect(predictor.commit(for: word) == .correction(intended), "\(typed) off centre")
   }
@@ -538,19 +543,31 @@ func aOneKeySlipStillCorrectsAndNotOnATie(typed: String, intended: String) {
   // And it is a reading of the taps rather than an edit bolted onto one: every tap is
   // accounted for, none is invented, and the boundary rule that refuses to buy an edit
   // therefore lets it through untouched.
-  let best = matcher.readings(for: word.neighborhoods).first
+  let best = matcher.readings(for: word.constellation!).first
   #expect(best?.text == "is there")
   #expect(best?.edits == 0)
 }
 
-/// **A tap that is not next to the space bar cannot become one**, which is the property
-/// that makes `together` → `to get her` impossible rather than merely unlikely.
+/// **A tap that is not next to the space bar cannot become one.**
 ///
 /// The search has a transition shaped exactly like a free space inserted anywhere — an
 /// omission follows a trie edge without consuming a tap and without ever reading a
 /// neighbourhood — so this is a design choice held in place by a test rather than a
-/// consequence of the algorithm. If someone builds the split on that transition instead,
-/// this is what fails. SPEC.md A.34.
+/// consequence of the algorithm. If someone builds the struck space on that transition
+/// instead, this is what fails. SPEC.md A.34.
+///
+/// **The guarantee narrowed on 2026-09-09 and this test narrowed with it.** A space may now
+/// also be omitted entirely, which spends no tap and so asks nothing of any neighbourhood —
+/// that is how `thankyou` reaches `thank you`, and it pays `spaceOmissionPenalty` and
+/// carries an edit. So what is asserted below is about the split that *spends* a tap: an
+/// edit-free split still requires the space bar in that tap's own neighbourhood.
+///
+/// **It used to assert this on `together` and that would now pass for the wrong reason.**
+/// A run that already spells a word is not split at all, so `together` would return an
+/// empty list without the space-bar rule being consulted once — a check passing by finding
+/// nothing, which is the failure `AGENTS.md` names. `catsdog` is the replacement: not a
+/// word, two words either side, and the only tap that could join them is the `s`, which is
+/// a row above the space bar's reach.
 @Test func aTapAwayFromTheSpaceBarCannotSplit() {
   let matcher = makeMatcher()
 
@@ -567,14 +584,19 @@ func aOneKeySlipStillCorrectsAndNotOnATie(typed: String, intended: String) {
     #expect(neighborhood.cost(of: " ") != nil, "\(letter) cannot be read as a space")
   }
 
-  // So the word that would have to split at a row-1 tap does not split at all, however
-  // cheap the two halves are on their own.
+  // `catsdog` is `cat`, a tap, and `dog`. The premise, asserted rather than assumed: the
+  // run is not itself a word, so the rule that declines to split a word is not what is
+  // being measured here, and the tap that would have to carry the space is a row-1 `s`.
   var word = WordInProgress()
-  for neighborhood in neighborhoods(perfectTaps("together", matcher.geometry), matcher) {
+  for neighborhood in neighborhoods(perfectTaps("catsdog", matcher.geometry), matcher) {
     word.append(neighborhood)
   }
-  #expect(matcher.splits(for: word.neighborhoods).isEmpty)
-  #expect(!matcher.readings(for: word.neighborhoods).contains { $0.text.contains(" ") })
+  #expect(matcher.lexicon.entries(forTapForm: "catsdog").isEmpty)
+  #expect(word.constellation![3].cost(of: " ") == nil)
+
+  // So no reading spends that tap as a space, at any price.
+  #expect(matcher.splits(for: word.constellation!).allSatisfy { $0.edits > 0 })
+  #expect(!matcher.readings(for: word.constellation!).contains { $0.text == "cat dog" })
 }
 
 /// **A split re-reads exactly one tap: the one that becomes the space.** Every other tap
@@ -593,9 +615,44 @@ func aOneKeySlipStillCorrectsAndNotOnATie(typed: String, intended: String) {
   }
   // The premise: `n` is row 2, so this word does have a tap that could carry a space, and
   // the test would pass vacuously if it did not.
-  #expect(word.neighborhoods[2].cost(of: " ") != nil)
-  #expect(!matcher.readings(for: word.neighborhoods).contains { $0.text.contains(" ") })
+  #expect(word.constellation![2].cost(of: " ") != nil)
+  #expect(!matcher.readings(for: word.constellation!).contains { $0.text.contains(" ") })
   #expect(Predictor(matcher: matcher).commit(for: word) == .literal("jonah"))
+}
+
+/// A single tap can only be `a` or `i`, so no reading strands a letter in the middle.
+///
+/// The lexicon carries every letter of the alphabet as an entry, so before
+/// `Tuning.standaloneLetters` the walk over prefixes read `government` as `govern e t` and
+/// `convince` as `con in e`. Those are readings the two-word split could not express at
+/// all, which is why the rule arrived with the generalisation rather than before it.
+@Test func aStrandedLetterIsNotAWord() {
+  let matcher = makeMatcher()
+  for typed in ["government", "convince"] {
+    var word = WordInProgress()
+    for neighborhood in neighborhoods(perfectTaps(typed, matcher.geometry), matcher) {
+      word.append(neighborhood)
+    }
+    for candidate in matcher.readings(for: word.constellation!) {
+      let stranded = candidate.reading.words.map(\.tapForm).filter {
+        $0.count == 1 && !Tuning.standaloneLetters.contains($0.first!)
+      }
+      #expect(stranded.isEmpty, "\(typed) read as \(candidate.text)")
+    }
+  }
+}
+
+/// And `a` and `i` still are words, which is the reason the rule is a set and not a length.
+///
+/// `ibam` is `i am` with the space bar missed onto the `b` beside it. A minimum piece length
+/// of two would read it as nothing at all, and the same for `i know` and `i will be`.
+@Test func aOneLetterWordStillSplits() {
+  let matcher = makeMatcher()
+  var word = WordInProgress()
+  for neighborhood in neighborhoods(perfectTaps("ibam", matcher.geometry), matcher) {
+    word.append(neighborhood)
+  }
+  #expect(matcher.readings(for: word.constellation!).first?.text == "i am")
 }
 
 /// Splits are computed on every keystroke, so they are inside invariant I11 with everything
@@ -610,4 +667,215 @@ func aOneKeySlipStillCorrectsAndNotOnATie(typed: String, intended: String) {
   for _ in 0..<50 { _ = matcher.readings(for: taps) }
   let perMatch = (ContinuousClock.now - start) / 50
   #expect(perMatch < .milliseconds(50), "a reading took \(perMatch)")
+}
+
+/// **A run with no spare tap still reads as two words**, which is what `thankyou` needed and
+/// could not have.
+///
+/// Eight taps, eight letters, and `thank you` wants a ninth character nobody typed. Until
+/// 2026-09-09 a split was built by charging one tap to the space bar, so this reading was not
+/// rejected — it was never built. Stock offers it: measured in Messages on 2026-09-09, typing
+/// `thankyou` on the stock English keyboard gave `"thankyou"` / **thank you** / `thank your`
+/// with the split in the highlighted middle slot. SPEC.md A.34.
+@Test func aRunWithNoSpareTapStillReadsAsTwoWords() {
+  let matcher = makeMatcher()
+  let predictor = Predictor(matcher: matcher)
+  var word = WordInProgress()
+  for neighborhood in neighborhoods(perfectTaps("thankyou", matcher.geometry), matcher) {
+    word.append(neighborhood)
+  }
+
+  // The premise, so this cannot pass for the old reason: no reading of these taps spends a
+  // tap as the space. The `n` is a row-2 tap and could carry one — which is why the weaker
+  // premise "no tap can be a space" is false here and is not what is asserted — but `tha`
+  // and `kyou` are not words, so nothing edit-free is reachable that way.
+  #expect(matcher.splits(for: word.constellation!).allSatisfy { $0.edits > 0 })
+  #expect(word.constellation![3].cost(of: " ") != nil)
+
+  let best = matcher.readings(for: word.constellation!).first
+  #expect(best?.text == "thank you")
+
+  // It is offered and it does not overwrite. An omitted space puts in a character nobody
+  // typed, which is an edit, and a boundary only ever commits a reading with no edits in it.
+  #expect(best?.edits == 1)
+  #expect(predictor.bar(for: word).primary == "thank you")
+  #expect(predictor.commit(for: word) == .literal("thankyou"))
+}
+
+/// **A run that already spells a word is not split**, and the cost cannot be what decides it.
+///
+/// Measured at perfect taps on 2026-09-09: every omitted-space reading costs exactly
+/// `spaceOmissionPenalty`, because the taps are all read literally and nothing else is
+/// charged. `thank you`, `good morning`, `tog ether` and `key board` all came to 1.50, so no
+/// value of that penalty admits the first two and refuses the second two. What separates them
+/// is that `together` and `keyboard` are words and `thankyou` and `goodmorning` are not.
+///
+/// This retires two limits the struck-space walk had carried since it was written: `into`
+/// reading as `i to`, and `about` as `a out`. SPEC.md A.34.
+@Test(arguments: ["together", "keyboard", "himself", "into", "about", "government"])
+func aRunThatAlreadySpellsAWordIsNotSplit(typed: String) {
+  let matcher = makeMatcher()
+  var word = WordInProgress()
+  for neighborhood in neighborhoods(perfectTaps(typed, matcher.geometry), matcher) {
+    word.append(neighborhood)
+  }
+  // The premise: these are words, which is the property the rule turns on.
+  #expect(matcher.lexicon.entries(forTapForm: typed).contains { $0.insertion == typed })
+  #expect(matcher.splits(for: word.constellation!).isEmpty)
+  #expect(!matcher.readings(for: word.constellation!).contains { $0.text.contains(" ") })
+}
+
+/// **A tie in arithmetic is a tie, however the floating-point sum landed.** `urls` at
+/// dead-centre taps has `irks` as its best edit-free reading at a cost of exactly two key
+/// distances, against a slack of exactly `0.5 × 4`; the sum comes out three ulps under 2.0
+/// and the raw comparison rewrote it, found under the `URLs` report of 2026-09-10.
+/// `np` and `pw` are the two-letter form of the same sum. All stand, and the premise —
+/// that these are ties and not comfortable wins — is asserted so the test cannot pass
+/// vacuously. SPEC.md Appendix A.85.
+@Test(arguments: ["urls", "np", "pw"])
+func anArithmeticTieIsATie(typed: String) {
+  let matcher = makeMatcher()
+  var word = WordInProgress()
+  for neighborhood in neighborhoods(perfectTaps(typed, matcher.geometry), matcher) {
+    word.append(neighborhood)
+  }
+  let slack = matcher.literalCost(for: word.constellation!)
+    + Autocorrection.standard.policy!.slackPerTap * Double(word.characterCount)
+  let best = matcher.readings(for: word.constellation!).first(where: { $0.edits == 0 })
+  #expect(best != nil)
+  #expect(abs((best?.cost ?? .nan) - slack) < 1e-9, "\(typed) is no longer a tie")
+  #expect(best?.cost != slack, "\(typed) is an exact double tie, which is not what this tests")
+  #expect(Predictor(matcher: matcher).commit(for: word) == .literal(typed))
+}
+
+/// **What was typed is what the literal says, letter by letter.** `U`, `R` and `L` each
+/// under a one-shot shift and then `s` is `URLs` in the field, and it was `Urls` in the
+/// left bubble and in what a space committed, because the run kept one casing for the
+/// whole word. Its casing was dropped
+/// SPEC.md Appendix A.85.
+@Test func theLiteralKeepsEveryShift() {
+  let matcher = makeMatcher()
+  let predictor = Predictor(matcher: matcher)
+  var word = WordInProgress()
+  let taps = neighborhoods(perfectTaps("urls", matcher.geometry), matcher)
+  for (tap, casing) in zip(taps, [WordCasing.capitalized, .capitalized, .capitalized, .lower]) {
+    word.append(tap, casing: casing)
+  }
+  #expect(word.literal == "URLs")
+  #expect(predictor.bar(for: word).literal == "URLs")
+  #expect(predictor.commit(for: word) == .literal("URLs"))
+
+  // Caps lock is every letter up, and a correction under it comes out the same way.
+  var locked = WordInProgress()
+  for tap in neighborhoods(perfectTaps("hrllo", matcher.geometry), matcher) {
+    locked.append(tap, casing: .upper)
+  }
+  #expect(locked.literal == "HRLLO")
+  #expect(predictor.commit(for: locked) == .correction("HELLO"))
+
+  // A one-shot shift on the first letter alone is the ordinary sentence start, and a
+  // correction keeps the capital and nothing more.
+  var sentence = WordInProgress()
+  for (index, tap) in neighborhoods(perfectTaps("hrllo", matcher.geometry), matcher).enumerated() {
+    sentence.append(tap, casing: index == 0 ? .capitalized : .lower)
+  }
+  #expect(sentence.literal == "Hrllo")
+  #expect(predictor.commit(for: sentence) == .correction("Hello"))
+}
+
+// MARK: - I12: the bar and the boundary are one decision
+
+/// Taps as a host actually delivers them: the drawn cap centres rounded to integer screen
+/// points, which is what put `URLs` under the slack in Messages on 2026-09-10 where
+/// dead-centre taps had left it a tie. Driver as in SPEC.md Appendix A.85
+/// section 3; the offset is the keyboard's top in that host.
+private func hostTaps(_ word: String, _ geometry: KeyboardGeometry) -> [CGPoint] {
+  let keyboardTop = 659.3 - 57.166666666666664
+  return word.map { character in
+    let centre = geometry.key(for: character)!.center
+    return CGPoint(x: centre.x.rounded(), y: (centre.y + keyboardTop).rounded() - keyboardTop)
+  }
+}
+
+/// **The word a space commits is a word the bar is showing, and the bar says which.** For
+/// every run here, the boundary's text is exactly the taken slot's text: when the boundary
+/// replaces the word, the replacement is the middle slot and the bar lights it; when it
+/// keeps the typing, the literal is the left slot and nothing is lit. `URLs` at host points
+/// is the case that produced the rule — the bar offered `Burls | Curls` while a space put
+/// `Irks` in the field, a word on no bubble — and it is asserted at those points rather
+/// than at dead centre, where it is a tie and the boundary keeps the literal.
+/// The bubble bar and the boundary must never disagree, and that is one place
+/// in the code only. SPEC.md section 8, I12; Appendix A.85 section 3.
+@Test(arguments: ["urls", "pdfs", "sdks", "nasa", "hrllo", "hello", "ios", "html", "apis", "editing", "kocienda", "thankyou", "xqzt"])
+func theBoundaryTakesTheSlotTheBarLights(typed: String) {
+  let matcher = makeMatcher()
+  let predictor = Predictor(matcher: matcher)
+  var word = WordInProgress()
+  for neighborhood in neighborhoods(hostTaps(typed, matcher.geometry), matcher) {
+    word.append(neighborhood)
+  }
+  let resolution = predictor.resolve(word)
+  #expect(resolution.commit.text == resolution.bar.taken, "\(typed)")
+  switch resolution.commit {
+  case .correction(let text):
+    #expect(resolution.bar.takes == .primary, "\(typed)")
+    #expect(resolution.bar.primary == text, "\(typed)")
+  case .literal(let text):
+    #expect(resolution.bar.takes == .literal, "\(typed)")
+    #expect(resolution.bar.literal == text, "\(typed)")
+  }
+  // The two entry points that predate the resolution are views of it and derive nothing.
+  #expect(predictor.bar(for: word) == resolution.bar)
+  #expect(predictor.commit(for: word) == resolution.commit)
+}
+
+/// The premise of the test above, asserted so it cannot pass vacuously: at host points
+/// `urls` is under the slack and the boundary replaces it, and `Irks` is now the lit middle
+/// slot rather than a word the bar never showed. This is the A.85 section 3 defect, still
+/// present and now visible; the decision was that it is not to be special-cased (A.85).
+@Test func theWordTheBoundaryTakesIsOnTheBarLit() {
+  let matcher = makeMatcher()
+  let predictor = Predictor(matcher: matcher)
+  var word = WordInProgress()
+  let taps = neighborhoods(hostTaps("urls", matcher.geometry), matcher)
+  for (tap, casing) in zip(taps, [WordCasing.capitalized, .capitalized, .capitalized, .lower]) {
+    word.append(tap, casing: casing)
+  }
+  let resolution = predictor.resolve(word)
+  #expect(resolution.commit == .correction("Irks"))
+  #expect(resolution.bar.literal == "URLs")
+  #expect(resolution.bar.primary == "Irks")
+  #expect(resolution.bar.takes == .primary)
+  #expect(resolution.bar.isCorrecting)
+}
+
+/// A correctly typed word keeps the literal and lights nothing, and the offers beside it
+/// are still offers: stock's `hello` gave “Hello” · Hello’s · Hellos with no pill, and the
+/// space kept it. SPEC.md Appendix A.86.
+@Test func aWordThatStandsLightsNothing() {
+  let matcher = makeMatcher()
+  let predictor = Predictor(matcher: matcher)
+  var word = WordInProgress()
+  for neighborhood in neighborhoods(hostTaps("hello", matcher.geometry), matcher) {
+    word.append(neighborhood)
+  }
+  let resolution = predictor.resolve(word)
+  #expect(resolution.commit == .literal("hello"))
+  #expect(resolution.bar.takes == .literal)
+  #expect(!resolution.bar.isCorrecting)
+}
+
+/// A shortcut is taken by the boundary and lit, with the right slot empty, which is what
+/// A.52 measured on stock's `omw`.
+@Test func aShortcutIsTakenAndLit() {
+  let matcher = makeMatcher()
+  let replacements = TextReplacements(pairs: [(shortcut: "omw", expansion: "On my way!")])
+  let predictor = Predictor(matcher: matcher, replacements: replacements)
+  var word = WordInProgress()
+  for neighborhood in neighborhoods(perfectTaps("omw", matcher.geometry), matcher) {
+    word.append(neighborhood)
+  }
+  let resolution = predictor.resolve(word)
+  #expect(resolution.commit == .correction("On my way!"))
+  #expect(resolution.bar == CandidateBar(literal: "omw", primary: "On my way!", secondary: nil, takes: .primary))
 }

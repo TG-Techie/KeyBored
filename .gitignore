@@ -12,14 +12,28 @@ xcuserdata/
 Local.xcconfig
 
 # Export options carry a team id. RELEASING.md says to write one outside the tree; this
-# is the guard for when someone writes it here anyway.
-ExportOptions.plist
+# is the guard for when someone writes it here anyway. A glob rather than the two names
+# that existed before: the upload plist was called ExportOptions-upload.plist and matched
+# neither, which is exactly the miss a literal list produces.
+ExportOptions*.plist
 UploadOptions.plist
 
 # Built from tools/tap.swift, per RELEASING.md's "type with it" step. A compiled binary,
 # not a source file.
 /tap
 
-# The export destination RELEASING.md uses. An exported ipa embeds the provisioning
-# profile, and that carries a team id, so it must not reach this public repository.
+# The export destinations RELEASING.md uses. An exported ipa embeds the provisioning
+# profile, and that carries a team id, so it must not reach this public repository. Each
+# export goes to its own versioned path so that a stale directory never has to be deleted
+# in the same command as an upload.
+#
+# A glob over every `out-` prefix rather than the destinations we happen to use today.
+# `out-upload*/` was written when `upload` was the only destination, and on 2026-09-07 an
+# export to `out-export-0.0.26-07170c9/` matched none of these lines and stood untracked
+# with a signed ipa in it. That is the second time a literal list has missed here; the
+# comment above `ExportOptions*.plist` records the first.
 out/
+out-*/
+
+# A session's own handoff notes, written for a stop and deleted when read.
+STATE.md

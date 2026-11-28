@@ -18,13 +18,23 @@ final class KeyboardViewController: UIInputViewController {
   private var keyboardView: KeyboardView!
   private var controller: KeyboardController!
 
+  /// The keyboard's half of the dictation trial: asks the app to listen, types what it
+  /// hears, asks it to stop. Which key does that is `KeyboardView`'s; what happens in the
+  /// app is `DictationRecorder`'s; this owns neither. SPEC.md A.91.
+  private var dictation: DictationClient!
+
   /// Held so it can be activated once the view is in a window. See `viewDidAppear`.
-  private var heightConstraint: NSLayoutConstraint!
+  private lazy var heightConstraint: NSLayoutConstraint = {
+    let constraint = view.heightAnchor.constraint(
+      equalToConstant: controller.geometry.metrics.declaredHeight)
+    constraint.priority = .required - 1
+    return constraint
+  }()
 
   /// Both heights are re-set on every layout pass, because the height stock draws is not
-  /// the same on every phone: see `StockMetrics.rowHeight(forWidth:)`.
+  /// the same on every phone, nor the same way up: see `KeyboardMetrics`.
   private lazy var keyboardViewHeight = keyboardView.heightAnchor.constraint(
-    equalToConstant: StockMetrics.declaredHeight(forWidth: view.bounds.width))
+    equalToConstant: controller.geometry.metrics.declaredHeight)
 
 
   override func viewDidLoad() {
@@ -36,26 +46,78 @@ final class KeyboardViewController: UIInputViewController {
       width: width,
       lexicon: EnglishLexicon.make(),
       document: ProxyDocument(proxy: textDocumentProxy),
+      emojiMemory: EmojiMemory(storage: FileEmojiUseStorage()),
     )
+    // Read straight off the shared container, before the first frame, because it is
+    // already there: the phone's words were gathered on an earlier presentation or by the
+    // app, and nothing about them needs asking for again. The asynchronous half below is
+    // only for the case where iOS's answer differs from what is stored.
+    controller.derivedWords = DerivedWords.entries()
 
     keyboardView = KeyboardView(frame: view.bounds)
     keyboardView.onKey = { [weak self] key, point in
       guard let self else { return }
-      // The globe is the one key the controller cannot service, and it is also the one
-      // key this view never sees a touch for: `wireGlobe` below puts an invisible
-      // control over it and UIKit hands that control's events straight to
+      // The globe is the one key the controller cannot service, and it is also the one key
+      // this view never sees a touch for: `wireInputModeKey` below puts
+      // an invisible control over it and UIKit hands that control's events straight to
       // `handleInputModeList(from:with:)`, which does both the tap and the long-press
       // keyboard list. The guard is what keeps a stray report from reaching a controller
       // that has no answer for it.
       guard key.role != .nextKeyboard else { return }
       self.controller.handle(key, at: point)
     }
-    keyboardView.wireGlobe(to: self, action: #selector(handleInputModeList(from:with:)))
-    keyboardView.onBubble = { [weak self] text in self?.controller.commitBubble(text) }
+    keyboardView.wireInputModeKey(
+      to: self, action: #selector(handleInputModeList(from:with:)))
+    keyboardView.onBubble = { [weak self] slot, text in
+      self?.controller.commitBubble(slot, text: text)
+    }
+    keyboardView.onReplacement = { [weak self] text in
+      self?.controller.commitReplacement(text)
+    }
+    keyboardView.onCursorMove = { [weak self] offset in
+      self?.controller.moveCursor(byCharacterOffset: offset)
+    }
+    keyboardView.onAlternate = { [weak self] character in
+      self?.controller.insertAlternate(character)
+    }
+    keyboardView.onStroke = { [weak self] stroke in
+      self?.controller.handle(stroke) ?? false
+    }
+    keyboardView.wireEmoji(to: controller)
+    dictation = DictationClient(
+      document: ProxyDocument(proxy: textDocumentProxy),
+      store: SharedDictationStore(),
+      hasFullAccess: { [weak self] in self?.hasFullAccess ?? false },
+      open: { [weak self] url in self?.openContainerApp(url) },
+      feedback: DictationFeedback(view: view),
+    )
+    dictation.onChange = { [weak self] in
+      guard let self else { return }
+      self.keyboardView.dictation = self.dictation.status
+    }
+    keyboardView.onDictationHold = { [weak self] in
+      guard let self else { return }
+      // A hold that cannot start says so on the strip. The only reason the keyboard can know
+      // at this point is Full Access being off, because without it the hold cannot open the
+      // app whose screen would otherwise say why. SPEC.md A.91.
+      if let block = self.dictation.toggle() {
+        self.keyboardView.showDictationNotice(for: block)
+      }
+    }
+    keyboardView.onDictationStop = { [weak self] in self?.dictation.stopDictation() }
+    keyboardView.onDictationPause = { [weak self] pauses in self?.dictation.setPaused(pauses) }
+    keyboardView.onTurnOffMicrophone = { [weak self] in self?.dictation.turnOffMicrophone() }
+    // What the paste button in the bar pastes into, and what makes it live at all. Both
+    // lines are load-bearing: the target is where `paste(itemProviders:)` below is found,
+    // and the configuration is what tells UIKit this responder can take a string — without
+    // it the control draws itself permanently disabled and says nothing about why.
+    // SPEC.md Appendix A.48.
+    pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
+    keyboardView.wirePasteControl(to: self)
     view.addSubview(keyboardView)
 
     controller.onChange = { [weak self] in self?.render() }
-    controller.hasGlobeKey = needsInputModeSwitchKey
+    controller.inputModeKey = hostInputModeKey
 
     // Written once per load, after the lexicon is built, because the lexicon is the
     // largest thing this extension allocates and the interesting question is what is
@@ -85,10 +147,6 @@ final class KeyboardViewController: UIInputViewController {
       keyboardViewHeight,
     ])
 
-    heightConstraint = view.heightAnchor.constraint(
-      equalToConstant: StockMetrics.declaredHeight(forWidth: width))
-    heightConstraint.priority = .required - 1
-
     followSystemAppearance()
     render()
   }
@@ -107,6 +165,94 @@ final class KeyboardViewController: UIInputViewController {
     // A presentation is what re-arms the dimmed return key, and this is the only notice
     // of one the extension gets. SPEC.md Appendix A.13.
     controller.didPresent()
+    loadSystemLexicon()
+    reportFullAccess()
+    // A dictation the app is still running, or finished while no keyboard was up, is
+    // taken over here: the process that started it may be gone (A.91).
+    dictation.present()
+  }
+
+  /// A dismissal of a keyboard that has been typing a dictation is the person leaving that field, so
+  /// the client ends it rather than let the next keyboard replay it elsewhere (A.91).
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    dictation.dismiss()
+  }
+
+  /// Opens the container app from inside the extension, the way both keyboards do
+  /// (`KeyboardExtensionShared/KeyboardExtensionPlumbing.swift`).
+  private func openContainerApp(_ url: URL) {
+    openThroughResponderChain(url, from: self)
+  }
+
+  /// Tells the app what this process can see and it cannot.
+  ///
+  /// **`hasFullAccess` exists here and nowhere else.** It is a property of
+  /// `UIInputViewController`, so the container app has no way to ask iOS the question and
+  /// this write is the only route the answer has. It goes out on every presentation rather
+  /// than once, because a person can change the switch in Settings while the app sits in the
+  /// background and the next thing that happens is the keyboard coming up.
+  ///
+  /// **A failed write is silent on purpose and is not a fallback.** Apple's guide gives a
+  /// keyboard without open access "read-only access to containing app's shared containers",
+  /// so the write may simply not land, and the app reads that as not having heard rather
+  /// than as `false`. There is nothing to report here and nowhere to report it to: this
+  /// process has no screen of its own to fail loudly on, and guessing a value would be the
+  /// error state wearing the clothes of a working one.
+  private func reportFullAccess() {
+    SharedSettings.reportOwnFullAccess(hasFullAccess)
+  }
+
+  /// Asks iOS for the supplementary lexicon, and splits it by role.
+  ///
+  /// **The split is by role, not by content, and nothing is discarded.** An entry whose
+  /// `userInput` and `documentText` differ is an expansion — a Text Replacement shortcut —
+  /// and goes to `TextReplacements`. Every other entry is a word for a keyboard to
+  /// recognise, which on a phone with contacts is mostly the names in them, and goes to
+  /// the `systemLexicon` word source. This keyboard used to keep the first kind and drop
+  /// the second on the floor, and that was a defect.
+  ///
+  /// Asked once per presentation, which is the only moment the answer can change without
+  /// this process being torn down and is what Apple's own documentation asks for. **There
+  /// is no polling here to tune**: iOS hands the list over whether this keyboard asks or
+  /// not, so the read is free and only the write is rationed.
+  ///
+  /// **The completion is marked `@Sendable` on purpose and the hop back is deliberate.**
+  /// `UILexicon.entries` is declared main-actor isolated in the SDK, and iOS 26.5 delivers
+  /// this completion off the main queue anyway, so the two cannot both be obeyed: left as
+  /// the `@MainActor` closure Swift infers inside a `UIInputViewController`, it trapped in
+  /// `swift_task_checkIsolatedSwift` and the extension died on every presentation, which
+  /// from the outside looks exactly like a globe key that does not work. Reading the
+  /// entries off the main actor is the compromise, and the `MainActor.assumeIsolated` below
+  /// is where the result rejoins everything else. SPEC.md Appendix A.52. Whoever "cleans
+  /// this up" gets six silent crashes back.
+  private func loadSystemLexicon() {
+    requestSupplementaryLexicon { @Sendable lexicon in
+      let supplementary = SupplementaryLexicon(
+        pairs: lexicon.entries.map {
+          (userInput: $0.userInput, documentText: $0.documentText)
+        })
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          self.controller.textReplacements = supplementary.replacements
+          self.storeSystemLexicon(supplementary.words)
+        }
+      }
+    }
+  }
+
+  /// Puts the recognition half where the app can show it, and predicts with it from now on.
+  ///
+  /// **Nothing is written when the source is switched off**, which is what makes Clear
+  /// stick: emptying the list while the switch is off leaves it empty, because the next
+  /// presentation has nothing to say. And nothing is written when the words match what is
+  /// stored, so the app's "last changed" means last changed rather than last looked at.
+  ///
+  private func storeSystemLexicon(_ words: [String]) {
+    guard SharedSettings.isEnabled(.systemLexicon),
+      DerivedWords.replace(words, for: .systemLexicon)
+    else { return }
+    controller.derivedWords = DerivedWords.entries()
   }
 
   /// The system's only notice that the field being typed into is not what it was.
@@ -123,11 +269,8 @@ final class KeyboardViewController: UIInputViewController {
 
   override func viewWillLayoutSubviews() {
     super.viewWillLayoutSubviews()
-    controller.hasGlobeKey = needsInputModeSwitchKey
-    controller.resize(width: view.bounds.width)
-    let height = StockMetrics.declaredHeight(forWidth: view.bounds.width)
-    keyboardViewHeight.constant = height
-    heightConstraint.constant = height
+    controller.inputModeKey = hostInputModeKey
+    controller.resize(width: view.bounds.width, posture: Posture(traitCollection))
     render()
   }
 
@@ -176,99 +319,44 @@ final class KeyboardViewController: UIInputViewController {
     view.backgroundColor = .clear
   }
 
+  /// What the system is offering as a way off this keyboard, read fresh each time.
+  ///
+  /// A keyboard added or removed while the extension is loaded changes the answer, so this is
+  /// computed rather than read once in `viewDidLoad`. `InputModeKey` carries the reasoning.
+  private var hostInputModeKey: InputModeKey {
+    InputModeKey.forHost(needsSwitchKey: needsInputModeSwitchKey)
+  }
+
+  /// The height is part of what is drawn: the emoji panel is taller than the keys, as stock's is.
   private func render() {
-    keyboardView.apply(controller, needsNextKeyboard: needsInputModeSwitchKey)
-  }
-}
-
-/// Adapts the host app's text field to `TextDocument`.
-///
-/// `UITextDocumentProxy` already has all three members; this exists so that `Shared/`
-/// never has to import the extension-only half of UIKit, and so the container app can
-/// supply a different destination for the same routing code.
-private final class ProxyDocument: TextDocument {
-  private let proxy: UITextDocumentProxy
-
-  init(proxy: UITextDocumentProxy) {
-    self.proxy = proxy
+    let height = controller.geometry.metrics.declaredHeight + controller.heightOverTheKeys
+    if heightConstraint.constant != height {
+      keyboardViewHeight.constant = height
+      heightConstraint.constant = height
+    }
+    keyboardView.apply(controller)
   }
 
-  var textBeforeInput: String? { proxy.documentContextBeforeInput }
-
-  /// The field's own `UITextInputTraits`, translated into what the routing uses.
+  /// What a tap on the bar's paste button sends here.
   ///
-  /// Every one of these is an `@optional` protocol requirement, so Swift hands them over
-  /// as optionals and "the field did not say" is a real answer. The fallbacks are UIKit's
-  /// own documented defaults, and they live here rather than in `Shared/` so that there is
-  /// exactly one place to read them. SPEC.md section 11.
-  var traits: DocumentTraits {
-    DocumentTraits(
-      autocapitalization: Self.autocapitalization(proxy.autocapitalizationType),
-      returnKey: Self.returnKey(proxy.returnKeyType),
-      isSecure: proxy.isSecureTextEntry ?? false,
-      smartQuotes: Self.smartQuotes(proxy.smartQuotesType),
-      enablesReturnKeyAutomatically: proxy.enablesReturnKeyAutomatically ?? false,
-      wantsPeriodKey: Self.wantsPeriodKey(proxy.keyboardType),
-    )
-  }
-
-  /// Whether stock would put a dedicated period key in this field's bottom row.
+  /// **The item providers are the whole of what arrives, and reaching for
+  /// `UIPasteboard.general` instead would undo the point of the control.** iOS hands the
+  /// contents over precisely because the tap was on a button it drew; a read of the
+  /// general pasteboard from inside this method is still a read of the general pasteboard,
+  /// and A.41 measured what that costs — a modal alert defaulting to Don't Allow Paste.
   ///
-  /// `.webSearch` is the one that was measured, and it was measured twice over: stock
-  /// draws the key in Safari's address field, and a probe build of this keyboard read
-  /// `keyboardType` back off that same field as `.webSearch` rather than the `.URL` it
-  /// looks like. **The other kinds are guesses and so this returns false for them** —
-  /// `.URL` and `.emailAddress` are the two most likely to behave the same way, and no
-  /// field of either kind was reached on the device to find out. SPEC.md Appendix A.14.
-  private static func wantsPeriodKey(_ type: UIKeyboardType?) -> Bool {
-    type == .webSearch
-  }
-
-  /// `.no` is the only refusal; `.default` leaves it to the keyboard and `.yes` asks for
-  /// it, and both of those mean the same thing here. SPEC.md Appendix A.10.
-  private static func smartQuotes(_ type: UITextSmartQuotesType?) -> Bool {
-    switch type {
-    case .no?: return false
-    case .yes?, .default?, nil: return true
-    @unknown default: return true
+  /// Loading is asynchronous and there is no synchronous form, so the insertion is hopped
+  /// back to the main actor. A provider that carries no string is dropped in silence
+  /// rather than inserting a placeholder: the button only appears when `hasStrings` said
+  /// there was text, so this is the clipboard changing underneath the offer, and putting
+  /// something in the user's field to say so would be worse than doing nothing.
+  override func paste(itemProviders: [NSItemProvider]) {
+    guard
+      let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) })
+    else { return }
+    provider.loadObject(ofClass: NSString.self) { [weak self] object, _ in
+      guard let text = object as? String, !text.isEmpty else { return }
+      Task { @MainActor in self?.controller.insertPastedText(text) }
     }
   }
-
-  private static func autocapitalization(
-    _ type: UITextAutocapitalizationType?
-  ) -> DocumentTraits.Autocapitalization {
-    switch type {
-    case .none?: return .none
-    case .words?: return .words
-    case .allCharacters?: return .allCharacters
-    // `.sentences` is also what UIKit documents as the default, so an absent trait and an
-    // explicit `.sentences` mean the same thing and share a branch honestly.
-    case .sentences?, nil: return .sentences
-    @unknown default: return .sentences
-    }
-  }
-
-  /// What the field asked its return key to be.
-  ///
-  /// `.google` and `.yahoo` are search keys from before those were separate products, and
-  /// stock draws all three the same, which is why they collapse into one case here rather
-  /// than being carried and then thrown away at the point of drawing.
-  private static func returnKey(_ type: UIReturnKeyType?) -> DocumentTraits.ReturnKey {
-    switch type {
-    case .go?: return .go
-    case .join?: return .join
-    case .next?: return .next
-    case .route?: return .route
-    case .search?, .google?, .yahoo?: return .search
-    case .send?: return .send
-    case .done?: return .done
-    case .emergencyCall?: return .emergencyCall
-    case .continue?: return .continue
-    case .default?, nil: return .newline
-    @unknown default: return .newline
-    }
-  }
-
-  func insertText(_ text: String) { proxy.insertText(text) }
-  func deleteBackward() { proxy.deleteBackward() }
 }

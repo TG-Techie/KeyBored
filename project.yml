@@ -5,7 +5,7 @@ configFiles:
 options:
   bundleIdPrefix: com.tg-techie.app
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "18.7"
   developmentLanguage: en
   indentWidth: 2
   tabWidth: 2
@@ -18,7 +18,7 @@ settings:
     #   xcodebuild -scheme KeyBored -destination 'generic/platform=iOS Simulator' \
     #     CODE_SIGNING_ALLOWED=NO build
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.0.16"
+    MARKETING_VERSION: "0.0.105"
     CURRENT_PROJECT_VERSION: "1"
     # The one place the user-facing name is written. The project, the targets, the bundle
     # identifiers and the repository are all still KeyBored; BoreKey is only what a person
@@ -40,6 +40,24 @@ settings:
     # Swift module too, and the module name is not a brand: it is what `@testable import
     # KeyBored` says in every test file, and the project is KeyBored.
     SWIFT_STRICT_CONCURRENCY: complete
+# The dictation engines' third-party model hosts. They belong to the container app and not
+# the keyboard extension (the extension has no dictation code and must stay lean in its own
+# process). Licences and the reason each is here are in DEPENDENCIES.md. SPEC.md A.91.
+#   WhisperKit  argmaxinc/WhisperKit, MIT, iOS 16+  — Whisper models from Hugging Face.
+#     Pinned to an exact version so a resolve is reproducible.
+#   FluidAudio  vendored in-tree at Vendor/FluidAudio, Apache-2.0, iOS 17+  — Parakeet
+#     models from Hugging Face. Vendored rather than referenced because upstream's 0.15.7
+#     manifest declares a 49 MB remote binary target (NemoTextProcessing) whose SwiftPM
+#     fetch hangs the package-graph load, and trait pruning does not stop that resolve-time
+#     fetch. The vendored copy removes the binary target; Parakeet then runs without inverse
+#     text normalization (as Whisper does). Vendor/FluidAudio/VENDORING.md is the full
+#     account.
+packages:
+  WhisperKit:
+    url: https://github.com/argmaxinc/WhisperKit
+    exactVersion: 1.1.0
+  FluidAudio:
+    path: Vendor/FluidAudio
 targets:
   KeyBored:
     type: application
@@ -56,6 +74,7 @@ targets:
       - path: Shared
         excludes:
           - "Resources/README.md"
+      - LiveActivityShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tg-techie.app.keybored
@@ -64,14 +83,63 @@ targets:
         INFOPLIST_FILE: KeyBored/Info.plist
         GENERATE_INFOPLIST_FILE: true
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The app group the container app and the keyboard share, so that a setting one
+        # writes is a setting the other reads. Both targets carry the same identifier and
+        # neither is useful without the other. SPEC.md Appendix A.46.
+        CODE_SIGN_ENTITLEMENTS: KeyBored/KeyBored.entitlements
+    # The build stamps its own commit into the product's Info.plist.
+    #
+    # It cannot be a build setting: a setting is evaluated from this file and nothing here
+    # can run `git`. It cannot be a checked-in constant either — that is a number somebody
+    # has to remember to change, which is the same failure as a version written twice. So
+    # it is written into the built plist, after the plist has been processed and before the
+    # product is signed, and `BuildInfo` reads it back off the bundle the way `Branding`
+    # reads the display name.
+    #
+    # **It has to work from an archive, not only from a debug build**, which is why it
+    # writes to `$TARGET_BUILD_DIR/$INFOPLIST_PATH` rather than to anything in the source
+    # tree: that path is the product wherever the product is being assembled.
+    #
+    # A tree with uncommitted changes gets a `+` after the hash. A build made outside a git
+    # checkout gets `unknown` and still builds, because refusing to build without git would
+    # make the repository a dependency of the compiler.
+    #
+    # **An incremental build can drop the stamp, and it does so silently.** Observed
+    # 2026-09-07: a build whose only change was `MARKETING_VERSION` reprocessed both
+    # Info.plists and did not re-run this phase, so the products came out with the version
+    # bumped and no `GitCommit` at all — in the app and the extension alike, despite
+    # `basedOnDependencyAnalysis: false`. A clean build stamps both. Archives build fresh,
+    # so nothing shipped is affected, but a debug build showing no commit is this and not a
+    # broken script: build it clean before believing the mark on the space bar.
+    postBuildScripts:
+      - name: Stamp the git commit into Info.plist
+        basedOnDependencyAnalysis: false
+        script: |
+          commit=$(git -C "$SRCROOT" rev-parse --short=10 HEAD 2>/dev/null) || commit=""
+          if [ -n "$commit" ] && ! git -C "$SRCROOT" diff --quiet HEAD 2>/dev/null; then
+            commit="$commit+"
+          fi
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Set :GitCommit ${commit:-unknown}" "$plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :GitCommit string ${commit:-unknown}" "$plist"
     dependencies:
       - target: KeyBoredKeyboard
         embed: true
+      - target: VoiceKeyboard
+        embed: true
+      - target: LiveActivity
+        embed: true
+      # App target only. The keyboard extension does not get these.
+      - package: WhisperKit
+        product: WhisperKit
+      - package: FluidAudio
+        product: FluidAudio
   KeyBoredKeyboard:
     type: app-extension
     platform: iOS
     sources:
       - KeyBoredKeyboard
+      - KeyboardExtensionShared
       - path: Shared
         excludes:
           - "Resources/README.md"
@@ -81,6 +149,77 @@ targets:
         PRODUCT_NAME: $(PRODUCT_DISPLAY_NAME)
         PRODUCT_MODULE_NAME: KeyBoredKeyboard
         INFOPLIST_FILE: KeyBoredKeyboard/Info.plist
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGN_ENTITLEMENTS: KeyBoredKeyboard/KeyBoredKeyboard.entitlements
+    # The same stamp as the app's, and it has to be here as well rather than inherited.
+    # The extension is a separate bundle with its own Info.plist, so the app's phase writes
+    # nothing into it — 0.0.21 shipped an appex with no `GitCommit` at all, which nobody
+    # noticed because the only reader was the app's own build section. The space bar's mark
+    # reads it, so from 0.0.22 the keyboard needs its own.
+    postBuildScripts:
+      - name: Stamp the git commit into Info.plist
+        basedOnDependencyAnalysis: false
+        script: |
+          commit=$(git -C "$SRCROOT" rev-parse --short=10 HEAD 2>/dev/null) || commit=""
+          if [ -n "$commit" ] && ! git -C "$SRCROOT" diff --quiet HEAD 2>/dev/null; then
+            commit="$commit+"
+          fi
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Set :GitCommit ${commit:-unknown}" "$plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :GitCommit string ${commit:-unknown}" "$plist"
+  # The voice keyboard, a second keyboard in the same app (SPEC.md A.99). Apple's
+  # Custom Keyboard guide describes one containing app carrying several keyboard targets. It
+  # compiles the same Shared code as the typing keyboard but none of its resources: it never
+  # loads the word list, and the list is the largest thing in that bundle.
+  VoiceKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - VoiceKeyboard
+      - KeyboardExtensionShared
+      - path: Shared
+        excludes:
+          - "Resources/**"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tg-techie.app.keybored.voice
+        # The name a person sees in Settings and in the globe key's list. Built from the one
+        # brand setting, so a rename still means editing one line.
+        INFOPLIST_KEY_CFBundleDisplayName: $(PRODUCT_DISPLAY_NAME) Voice
+        PRODUCT_NAME: $(PRODUCT_DISPLAY_NAME) Voice
+        PRODUCT_MODULE_NAME: VoiceKeyboard
+        INFOPLIST_FILE: VoiceKeyboard/Info.plist
+        GENERATE_INFOPLIST_FILE: true
+        CODE_SIGN_ENTITLEMENTS: VoiceKeyboard/VoiceKeyboard.entitlements
+    postBuildScripts:
+      - name: Stamp the git commit into Info.plist
+        basedOnDependencyAnalysis: false
+        script: |
+          commit=$(git -C "$SRCROOT" rev-parse --short=10 HEAD 2>/dev/null) || commit=""
+          if [ -n "$commit" ] && ! git -C "$SRCROOT" diff --quiet HEAD 2>/dev/null; then
+            commit="$commit+"
+          fi
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Set :GitCommit ${commit:-unknown}" "$plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :GitCommit string ${commit:-unknown}" "$plist"
+  # The Live Activity that shows the microphone while the app holds it (SPEC.md
+  # A.101). A widget extension with no home screen widget. It compiles the status it draws and the
+  # attributes and intents it shares with the app, and nothing of the keyboards: no app group,
+  # because its buttons' intents run in the app's process, not in this one.
+  LiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - LiveActivity
+      - LiveActivityShared
+      - Shared/Dictation/DictationStatus.swift
+      - Shared/Branding.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tg-techie.app.keybored.liveactivity
+        PRODUCT_NAME: $(PRODUCT_DISPLAY_NAME) Live Activity
+        PRODUCT_MODULE_NAME: LiveActivity
+        INFOPLIST_FILE: LiveActivity/Info.plist
         GENERATE_INFOPLIST_FILE: true
   KeyBoredTests:
     type: bundle.unit-test

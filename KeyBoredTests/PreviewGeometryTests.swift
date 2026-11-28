@@ -23,8 +23,8 @@ import UIKit
 @Test(arguments: [390.0, 402.0, 430.0, 440.0] as [CGFloat])
 func aPreviewEndsOnTheKeyItBelongsTo(width: CGFloat) {
   let view = KeyboardView(frame: CGRect(x: 0, y: 0, width: width, height: 300))
-  let geometry = KeyboardGeometry(width: width, plane: .letters, hasGlobeKey: true)
-  view.configure(geometry: geometry, shift: .off, needsNextKeyboard: true)
+  let geometry = KeyboardGeometry(width: width, plane: .letters, inputModeKey: .globe)
+  view.configure(geometry: geometry, shift: .off)
 
   for key in geometry.keys where key.letter != nil {
     let frame = view.previewFrame(above: key)
@@ -71,8 +71,8 @@ func aPreviewEndsOnTheKeyItBelongsTo(width: CGFloat) {
 @Test(arguments: [390.0, 402.0, 430.0, 440.0] as [CGFloat])
 func onlyTheOutermostColumnLeans(width: CGFloat) {
   let view = KeyboardView(frame: CGRect(x: 0, y: 0, width: width, height: 300))
-  let geometry = KeyboardGeometry(width: width, plane: .letters, hasGlobeKey: true)
-  view.configure(geometry: geometry, shift: .off, needsNextKeyboard: true)
+  let geometry = KeyboardGeometry(width: width, plane: .letters, inputModeKey: .globe)
+  view.configure(geometry: geometry, shift: .off)
 
   let leaning = geometry.keys
     .filter { $0.letter != nil }
@@ -89,8 +89,8 @@ func onlyTheOutermostColumnLeans(width: CGFloat) {
 @Test func onlyTheTopRowsPreviewIsShortOfStocksRise() {
   let width: CGFloat = 430
   let view = KeyboardView(frame: CGRect(x: 0, y: 0, width: width, height: 300))
-  let geometry = KeyboardGeometry(width: width, plane: .letters, hasGlobeKey: true)
-  view.configure(geometry: geometry, shift: .off, needsNextKeyboard: true)
+  let geometry = KeyboardGeometry(width: width, plane: .letters, inputModeKey: .globe)
+  view.configure(geometry: geometry, shift: .off)
 
   for key in geometry.keys where key.letter != nil {
     let frame = view.previewFrame(above: key)
@@ -107,7 +107,7 @@ func onlyTheOutermostColumnLeans(width: CGFloat) {
 /// **The letter sits the same distance above its cap on every row, including the one whose
 /// bulb is clipped.**
 ///
-/// Reported by Jonah 2026-09-06 13:28: on the top row the letter is "still obscured by the
+/// Reported 2026-09-06: on the top row the letter is "still obscured by the
 /// finger". The bulb there cannot rise its full height — there is nothing above the
 /// keyboard to rise into — so `previewFrame` clamps it, and a letter box measured down from
 /// the bulb's top followed the top down and put the letter lower over the cap. The box is
@@ -121,14 +121,28 @@ func onlyTheOutermostColumnLeans(width: CGFloat) {
 @Test func theLetterKeepsItsHeightAboveTheCapOnAClippedBulb() {
   let width: CGFloat = 402
   let view = KeyboardView(frame: CGRect(x: 0, y: 0, width: width, height: 300))
-  let geometry = KeyboardGeometry(width: width, plane: .letters, hasGlobeKey: true)
-  view.configure(geometry: geometry, shift: .off, needsNextKeyboard: true)
+  let geometry = KeyboardGeometry(width: width, plane: .letters, inputModeKey: .globe)
+  view.configure(geometry: geometry, shift: .off)
 
   /// The top of the glyph's ink, in the preview's own coordinates, or nil if nothing drew.
+  ///
+  /// **The letter is found by contrast with the bulb's own fill, sampled from the image,
+  /// and not by being dark.** It used to look for dark opaque pixels, which is only the
+  /// letter while the fill is the light cap colour — the preview renders in whatever
+  /// appearance the simulator happens to be set to, so a device left in dark mode by an
+  /// unrelated screenshot session made the fill itself match, put the ink at the very top
+  /// of every bulb, and failed five expectations with numbers that read exactly like a
+  /// geometry regression. Observed 2026-09-06; SPEC.md section 8.1c.
+  ///
+  /// Pinning the appearance was tried first and does not work: neither
+  /// `overrideUserInterfaceStyle` on a view with no window nor
+  /// `UITraitCollection.performAsCurrent` around the render changed what came out, measured
+  /// by running the suite in both appearances. Sampling the fill needs no appearance at
+  /// all, which is the better property anyway.
   func inkTop(over key: Key) -> CGFloat? {
     let frame = view.previewFrame(above: key)
     let preview = KeyPreview(frame: frame)
-    preview.show(String(key.letter!), in: frame, over: key.frame)
+    preview.show(String(key.letter!), in: frame, over: key.frame, metrics: geometry.metrics)
     let scale: CGFloat = 3
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
@@ -144,12 +158,28 @@ func onlyTheOutermostColumnLeans(width: CGFloat) {
       space: CGColorSpaceCreateDeviceRGB(),
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+    /// The fill, read from a point that is inside the bulb and above the letter: the top
+    /// of the shape at its horizontal centre. The letter never reaches there — its box
+    /// starts 20pt down on the unclipped row and this samples 4pt down — and the clipped
+    /// row's bulb is squared off at the top, so it is inside on both.
+    let sample = (Int(4 * scale) * w + w / 2) * 4
+    guard pixels[sample + 3] == 255 else { return nil }
+    let fill = (pixels[sample], pixels[sample + 1], pixels[sample + 2])
+
     for y in 0..<h {
       for x in 0..<w {
         let i = (y * w + x) * 4
-        // Opaque and dark: the bulb's fill is the cap colour and the ground is clear, so
-        // the only dark opaque pixels in the image are the letter.
-        if pixels[i + 3] > 200, pixels[i] < 100, pixels[i + 1] < 100, pixels[i + 2] < 100 {
+        // **Fully opaque, not merely mostly.** The pixels are premultiplied, so the
+        // bulb's own antialiased top edge stores a fill colour scaled down by its alpha —
+        // at alpha 201 that is 79% of the fill, which clears any threshold low enough to
+        // find a letter. Only interior pixels are compared, and the letter's own edges
+        // sit over opaque fill.
+        guard pixels[i + 3] == 255 else { continue }
+        let distance =
+          abs(Int(pixels[i]) - Int(fill.0)) + abs(Int(pixels[i + 1]) - Int(fill.1))
+          + abs(Int(pixels[i + 2]) - Int(fill.2))
+        if distance > 150 {
           return CGFloat(y) / scale
         }
       }
@@ -176,16 +206,17 @@ func onlyTheOutermostColumnLeans(width: CGFloat) {
   let eAbove = e.frame.minY - (view.previewFrame(above: e).minY + eInk)
   let dAbove = d.frame.minY - (view.previewFrame(above: d).minY + dInk)
 
-  // The row that has its room is untouched: its ink sits 20.3pt below the bulb's top and
-  // 45.6pt above its cap, which is where the measured box puts it.
+  // The row that has its room is untouched: its ink sits 21.0pt below the bulb's top and
+  // 44.9pt above its cap, which is where the measured box puts it.
   //
-  // **Both numbers move when the preview's point size does**, because the box is fixed and
-  // the ink is centred in it — a taller letter starts higher and reaches further above the
-  // cap. They were 21.0 and 44.9 while the preview drew every letter at 37.5pt; a minuscule
-  // is 38.25pt since `StockMetrics.previewLetterPointSize(for:)` started answering stock's
-  // two sizes rather than one. What the test is for is the relationship below, not these.
-  #expect(abs(dInk - 20.3) < 0.5, "row 1's letter moved: \(dInk) below the bulb's top")
-  #expect(abs(dAbove - 45.6) < 0.5, "row 1's letter moved: \(dAbove) above its cap")
+  // **Both numbers move when the preview's face or point size does**, because the box is
+  // fixed and the ink is centred in it — the offset is worked out from the font's line
+  // height, ascent and cap height, so a different face moves it even at the same size. They
+  // were 21.0 and 44.9 at 37.5pt in the system font, 20.3 and 45.6 once A.32's two sizes
+  // were split out, and are back to 21.0 and 44.9 now that A.70 has put the preview in SF
+  // Compact at 38pt. What the test is for is the relationship below, not these.
+  #expect(abs(dInk - 21.0) < 0.5, "row 1's letter moved: \(dInk) below the bulb's top")
+  #expect(abs(dAbove - 44.9) < 0.5, "row 1's letter moved: \(dAbove) above its cap")
 
   // The clipped row's letter rises inside its shorter bulb rather than staying put in it.
   // Before A.30 it sat at the unclipped row's 21.0 below the bulb's top, which left it
@@ -194,4 +225,74 @@ func onlyTheOutermostColumnLeans(width: CGFloat) {
   #expect(eAbove > 20, "the top row's letter is \(eAbove) above its cap, which is too low")
   // And it is still inside the shape rather than clamped off the top of it.
   #expect(eInk > 0, "the top row's letter starts above the bulb at \(eInk)")
+
+  // **The ink that is drawn is the ink that is centred**, which is not the same as centring
+  // a capital's box and drawing whatever the key says. `capHeight` is right for `E` and
+  // wrong for `e`, and the difference is 7.5pt of the very clearance this clamp exists to
+  // win — it put the top row's minuscule back under the finger while its capital was fine.
+  let font = KeyTypeface.font(ofSize: StockMetrics.previewLetterPointSize(for: "e"))
+  let inkHeight = KeyPreview.inkBox(of: "e", in: font).height
+  let roomAboveCap = e.frame.minY - view.previewFrame(above: e).minY
+  let below = roomAboveCap - eInk - inkHeight
+  #expect(
+    abs(eInk - below) < 1,
+    "the clipped row's letter is not centred in its room: \(eInk) above, \(below) below")
+}
+
+/// **The preview is set in the same face as the cap it rose from.**
+///
+/// The typeface change of 2026-09-08 put SF Compact on the caps and left this drawing the
+/// system font, at a size that had been fitted for the system font. A person sees both at
+/// once and the preview is the larger of the two, so it is where the mismatch shows most.
+/// Nothing failed: the sizes were still the sizes the code asked for, and the code asked
+/// for them in two places. SPEC.md A.70.
+@MainActor
+@Test func thePreviewIsSetInTheSameFaceAsTheCapItRoseFrom() {
+  let width: CGFloat = 402
+  let view = KeyboardView(frame: CGRect(x: 0, y: 0, width: width, height: 300))
+  let geometry = KeyboardGeometry(width: width, plane: .letters, inputModeKey: .globe)
+  view.configure(geometry: geometry, shift: .off)
+
+  guard let key = geometry.keys.first(where: { $0.letter == "e" }) else {
+    Issue.record("no e key on the letters plane")
+    return
+  }
+  let frame = view.previewFrame(above: key)
+  let preview = KeyPreview(frame: frame)
+  preview.show("e", in: frame, over: key.frame, metrics: geometry.metrics)
+  // The font is chosen during layout rather than when the text is set, because the box the
+  // ink is centred in is worked out from the font's own metrics.
+  preview.layoutIfNeeded()
+
+  let capFont = KeyTypeface.font(for: "e", ofSize: StockMetrics.capTextPointSize(for: "e"))
+  #expect(preview.letterFontForTesting?.familyName == capFont.familyName)
+  #expect(
+    preview.letterFontForTesting?.pointSize == StockMetrics.previewLetterPointSize(for: "e"))
+}
+
+/// **A letter from a script with no case is sized the same way on a cap and in a preview.**
+///
+/// It was not. `capTextPointSize(for:)` asks `isLowercase` and `previewLetterPointSize(for:)`
+/// asked `isUppercase`, which answers false for such a letter — so the cap gave it the
+/// cap-height size and the preview above it gave it the x-height one. Two functions asking
+/// opposite questions of the same character, in two types, which is the same shape of defect
+/// as the face and the size living apart.
+///
+/// **Neither size has been measured against stock for a caseless letter** and A.42 records
+/// that gap; this is about the two places agreeing, not about either being right. It is also
+/// weaker than it looks while SF Compact is available, because A.70 fitted the preview's two
+/// cases to the same 38pt — it binds fully only on the system-font fallback, where they are
+/// 35.75 and 38.25.
+@Test func aCaselessLetterIsSizedTheSameWayOnACapAndInAPreview() {
+  // Hangul `kiyeok`: a letter, and neither uppercase nor lowercase.
+  let caseless = "ㄱ"
+  #expect(!Character(caseless).isLowercase && !Character(caseless).isUppercase)
+
+  #expect(StockMetrics.capTextPointSize(for: caseless) == StockMetrics.capTextPointSize(for: "E"))
+  #expect(
+    StockMetrics.previewLetterPointSize(for: caseless)
+      == StockMetrics.previewLetterPointSize(for: "E"))
+  #expect(
+    StockMetrics.previewLetterPointSize(for: caseless)
+      == KeyTypeface.letterPointSize(.preview, minuscule: false))
 }

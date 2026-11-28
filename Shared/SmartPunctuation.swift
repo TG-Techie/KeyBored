@@ -31,14 +31,21 @@ public enum SmartPunctuation {
   /// The double-quote key's cap glyph, and the character it produces mid-sentence.
   public static let quote: Character = "\u{201D}"
 
+  /// The opening forms, which the two keys above produce at the start of a quotation.
+  ///
+  /// Named because two rules need them by name rather than by codepoint: the resolution
+  /// above, and which marks a sentence can open with in `KeyboardController`.
+  public static let openingSingleQuote: Character = "\u{2018}"
+  public static let openingDoubleQuote: Character = "\u{201C}"
+
   /// The text a strike on `character` inserts, given what sits before the cursor.
   ///
   /// Anything that is not one of the two quote keys is inserted exactly as struck, which
   /// is the whole of the numbers and symbols planes apart from those two.
   public static func text(for character: Character, after previous: Character?) -> String {
     switch character {
-    case apostrophe: return opensQuote(after: previous) ? "\u{2018}" : "\u{2019}"
-    case quote: return opensQuote(after: previous) ? "\u{201C}" : "\u{201D}"
+    case apostrophe: return opensQuote(after: previous) ? String(openingSingleQuote) : "\u{2019}"
+    case quote: return opensQuote(after: previous) ? String(openingDoubleQuote) : "\u{201D}"
     default: return String(character)
     }
   }
@@ -71,8 +78,9 @@ public enum SmartPunctuation {
 
   /// Opening after nothing, after whitespace, and after an opening bracket; closing after
   /// everything else. The bracket set is the three ASCII pairs plus the same three the
-  /// symbols plane draws, so `('` and `['` behave alike.
-  private static func opensQuote(after previous: Character?) -> Bool {
+  /// symbols plane draws, so `('` and `['` behave alike. Also read by
+  /// `TranscriptFollower.separator`, to tell a straight quote that opened from one that closed.
+  static func opensQuote(after previous: Character?) -> Bool {
     guard let previous else { return true }
     if previous.isWhitespace { return true }
     return "([{".contains(previous)

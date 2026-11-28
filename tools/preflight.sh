@@ -20,8 +20,7 @@
 # tree cannot be traced back to anything, and the public history has carried a private
 # session URL. AGENTS.md has that one.
 #
-# Jonah, on the checklist this replaces, 2026-09-05: "A lot of that could be fixed with
-# scrips instead of agent softness."
+# Much of the checklist this replaces can be done by a script rather than by an agent's judgment.
 
 set -u
 
@@ -41,16 +40,21 @@ fail() {
 
 pass() { echo "  ok    $1"; }
 
-# Globbed rather than named: the product is called BoreKey and the target is called
-# KeyBoredKeyboard, and which of those names the file carries is exactly the kind of
-# thing this script exists to notice changing. There is one extension; if a second ever
-# appears this stops rather than silently checking whichever sorted first.
+# The extensions are named here, and the set has to match exactly. Two keyboards ship
+# (SPEC.md A.99): the typing keyboard, `BoreKey.appex`, which carries the word list, and the
+# voice keyboard, `BoreKey Voice.appex`, which deliberately does not. With them ships the Live
+# Activity, `BoreKey Live Activity.appex` (SPEC.md A.101). A fourth extension, or one of these
+# renamed, stops the run rather than being checked as whichever sorted first.
+TYPING_APPEX="$APP/PlugIns/BoreKey.appex"
+VOICE_APPEX="$APP/PlugIns/BoreKey Voice.appex"
+ACTIVITY_APPEX="$APP/PlugIns/BoreKey Live Activity.appex"
 set -- "$APP"/PlugIns/*.appex
-if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
-  echo "  FAIL  expected exactly one app extension in $APP/PlugIns, found $#" >&2
+if [ "$#" -ne 3 ] || [ ! -d "$TYPING_APPEX" ] || [ ! -d "$VOICE_APPEX" ] \
+  || [ ! -d "$ACTIVITY_APPEX" ]; then
+  echo "  FAIL  expected BoreKey.appex, BoreKey Voice.appex and BoreKey Live Activity.appex" \
+    "in $APP/PlugIns, found: $*" >&2
   exit 1
 fi
-APPEX="$1"
 
 # `PlistBuddy` exits non-zero and prints "Does Not Exist" for a missing key, which is what
 # distinguishes an absent key from one whose value is empty. Both are failures here, but
@@ -84,15 +88,17 @@ else
   fail "app build is '$got_build', project.yml says '$want_build' — run xcodegen generate"
 fi
 
-# The extension ships inside the app and has no record of its own, but a mismatched pair is
+# The extensions ship inside the app and have no record of their own, but a mismatched pair is
 # rejected at upload rather than at build.
-ext_version=$(plist "$APPEX" CFBundleShortVersionString)
-ext_build=$(plist "$APPEX" CFBundleVersion)
-if [ "$ext_version" = "$got_version" ] && [ "$ext_build" = "$got_build" ]; then
-  pass "extension is $ext_version build $ext_build, same as the app"
-else
-  fail "extension is $ext_version build $ext_build, app is $got_version build $got_build"
-fi
+for APPEX in "$TYPING_APPEX" "$VOICE_APPEX" "$ACTIVITY_APPEX"; do
+  ext_version=$(plist "$APPEX" CFBundleShortVersionString)
+  ext_build=$(plist "$APPEX" CFBundleVersion)
+  if [ "$ext_version" = "$got_version" ] && [ "$ext_build" = "$got_build" ]; then
+    pass "$(basename "$APPEX") is $ext_version build $ext_build, same as the app"
+  else
+    fail "$(basename "$APPEX") is $ext_version build $ext_build, app is $got_version build $got_build"
+  fi
+done
 
 # --- this version and build have not already been uploaded ---------------------------
 #
@@ -131,13 +137,14 @@ fi
 # resource was renamed on disk without regenerating the project, the extension crashed in
 # `EnglishLexicon.words()` 0.66 seconds after launch, and nothing in the build said a word
 # about it. **The app having the file proves nothing about the extension**, which is a
-# separate bundle with its own copy phase, so both are checked.
+# separate bundle with its own copy phase, so both are checked. The voice keyboard never loads
+# the list and is built without it, so it is not one of them.
 list_name=$(sed -n 's/.*wordListResource = "\(.*\)"/\1/p' \
   "$(dirname "$0")/../Shared/EnglishLexicon.swift")
 if [ -z "$list_name" ]; then
   fail "could not read wordListResource out of Shared/EnglishLexicon.swift"
 else
-  for bundle in "$APP" "$APP/PlugIns"/*.appex; do
+  for bundle in "$APP" "$TYPING_APPEX"; do
     [ -d "$bundle" ] || continue
     if [ -f "$bundle/$list_name.txt" ]; then
       pass "$list_name.txt is in $(basename "$bundle")"
@@ -161,16 +168,29 @@ else
   fail "ITSAppUsesNonExemptEncryption is absent — every build will ask for it by hand"
 fi
 
-# --- the extension's display name, which is what a person sees on the globe key --------
+# --- the Live Activity, which fails silently without its key ----------------------------
+#
+# Without `NSSupportsLiveActivities` in the app's plist, `Activity.request` throws, the app logs
+# it and carries on, and the microphone is held with nothing on the Lock Screen to show it.
+if [ "$(plist "$APP" NSSupportsLiveActivities)" = "true" ]; then
+  pass "NSSupportsLiveActivities is true"
+else
+  fail "NSSupportsLiveActivities is not true — no Live Activity can start"
+fi
+
+# --- the extensions' display names, which is what a person sees on the globe key -------
 #
 # An app extension with no `CFBundleDisplayName` installs, appears in Settings with no name,
-# and cannot be told apart on the keyboard list. It got past a green build once already.
-ext_name=$(plist "$APPEX" CFBundleDisplayName)
-if [ -n "$ext_name" ]; then
-  pass "extension display name is '$ext_name'"
-else
-  fail "extension has no CFBundleDisplayName — it will be nameless in Settings"
-fi
+# and cannot be told apart on the keyboard list. It got past a green build once already. The
+# Live Activity reads its own to name the app in its stale line.
+for APPEX in "$TYPING_APPEX" "$VOICE_APPEX" "$ACTIVITY_APPEX"; do
+  ext_name=$(plist "$APPEX" CFBundleDisplayName)
+  if [ -n "$ext_name" ]; then
+    pass "$(basename "$APPEX") display name is '$ext_name'"
+  else
+    fail "$(basename "$APPEX") has no CFBundleDisplayName — it will be nameless in Settings"
+  fi
+done
 
 # --- git: what this build can be traced back to ---------------------------------------
 if [ -z "$(git -C "$HERE" status --porcelain)" ]; then
@@ -188,8 +208,8 @@ fi
 # Split into a failure and a warning on purpose, because they need different people. The
 # commit being shipped is one an agent can amend on the spot, so a trailer there is a
 # refusal. Older commits are published, and removing them is a force push over history
-# other people may hold — Jonah's decision, not a build step. Failing the upload on those
-# would block every release until he made it, which turns a hygiene problem into a
+# other people may hold, so that is the project owner's decision, not a build step. Failing the upload on those
+# would block every release until that decision was made, which turns a hygiene problem into a
 # shipping problem and teaches the next agent to pass `--no-verify` to something.
 if git -C "$HERE" log -1 --format='%B' \
   | grep -qE '^Claude-Session:|^https://claude\.ai/code/session'; then
@@ -202,7 +222,7 @@ older=$(git -C "$HERE" log --format='%B' \
   | grep -cE '^Claude-Session:|^https://claude\.ai/code/session')
 if [ "$older" -gt 0 ]; then
   echo "  warn  $older commit message(s) in the history carry a session trailer."
-  echo "        Published, so removing them is a force push and is Jonah's call. AGENTS.md."
+  echo "        Published, so removing them is a force push and is the project owner's call."
 fi
 
 echo

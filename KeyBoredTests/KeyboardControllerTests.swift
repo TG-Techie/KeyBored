@@ -19,20 +19,29 @@ import Testing
 /// extension, a host app or a simulator.
 @MainActor
 private final class FakeDocument: TextDocument {
-  var text = ""
+  private var contents = DocumentContents()
 
-  var textBeforeInput: String? { text }
+  var text: String {
+    get { contents.text }
+    set { contents.replaceAll(with: newValue) }
+  }
+
+  var textBeforeInput: String? { contents.before }
   var traits: DocumentTraits = .unspecified
 
-  func insertText(_ text: String) { self.text.append(text) }
-  func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+  func insertText(_ text: String) { contents.insert(text) }
+  func deleteBackward() { contents.deleteBackward() }
+  func moveCursor(byCharacterOffset offset: Int) {
+    contents.moveCursor(byCharacterOffset: offset)
+  }
 }
 
 @MainActor
 private func typing() -> (KeyboardController, FakeDocument) {
   let document = FakeDocument()
   let controller = KeyboardController(
-    width: 430, lexicon: EnglishLexicon.make(), document: document)
+    width: 430, lexicon: EnglishLexicon.make(), document: document, autocorrection: { .standard },
+    periodShortcut: { false })
   return (controller, document)
 }
 
@@ -47,9 +56,11 @@ private func type(_ word: String, into controller: KeyboardController) {
 
 /// Strikes a command key.
 ///
-/// The default `time` is infinity, which reads oddly and is deliberate: the only key that
-/// looks at the clock is shift, and infinity means "no strike before this one was close
-/// enough to matter". A test that cares about the caps-lock window passes real numbers.
+/// The default `time` is infinity, which reads oddly and is deliberate: the keys that look
+/// at the clock are shift and the space bar, and infinity means "no strike before this one
+/// was close enough to matter". A test that cares about the caps-lock window or the
+/// double-space period passes real numbers. `typing()` also switches the period off, so a
+/// test that strikes two spaces gets two spaces whatever the simulator's Settings say.
 @MainActor
 private func press(
   _ role: KeyRole, _ controller: KeyboardController,
@@ -149,8 +160,8 @@ private func press(
   type("dont", into: controller)
   #expect(controller.bar.literal == "dont")
   #expect(controller.bar.primary == "don't")
-  controller.commitBubble(controller.bar.primary!)
-  #expect(document.text == "don't")
+  controller.commitBubble(.primary, text: controller.bar.primary!)
+  #expect(document.text == "don't ")
 }
 
 @MainActor
@@ -158,8 +169,8 @@ private func press(
   let (controller, document) = typing()
   press(.shift, controller)
   type("dont", into: controller)
-  controller.commitBubble(controller.bar.literal)
-  #expect(document.text == "dont")
+  controller.commitBubble(.literal, text: controller.bar.literal)
+  #expect(document.text == "dont ")
 }
 
 @MainActor
@@ -174,20 +185,181 @@ private func press(
 
 // MARK: - Planes
 
+/// **The plane key is not a boundary and the digit is**, which is the shape of the fix for
+/// the text replacement defect. Before 2026-09-08 the plane key ended the word, so a run
+/// could never reach across the trip to the numbers plane that a shortcut like `w/` needs.
+/// SPEC.md Appendix A.74.
 @MainActor
-@Test func switchingToDigitsEndsTheWordAndTypesLiterally() {
+@Test func switchingToDigitsKeepsTheRunAndTypesTheDigitLiterally() {
   let (controller, document) = typing()
   press(.shift, controller)
   type("hello", into: controller)
   press(.plane(.numbers), controller)
   #expect(controller.plane == .numbers)
-  #expect(controller.bar.literal.isEmpty)
+  // The plane key inserts nothing, so the run is untouched and the bar still describes it.
+  #expect(controller.bar.literal == "hello")
 
   let two = controller.geometry.key(for: "2")!
   controller.handle(two, at: two.center)
   // A digit is inserted as struck: the constellation is defined over letters, so a tap
-  // on another plane is not one the matcher can score, and it must not be corrected.
+  // on another plane is not one the matcher can score, and it must not be corrected. It
+  // joins the run all the same, which is what a shortcut with a digit in it needs.
   #expect(document.text == "hello2")
+  #expect(controller.bar.literal == "hello2")
+  #expect(!controller.bar.hasPrediction)
+}
+
+// MARK: - A symbol in front of a word
+
+/// Puts the keyboard on the symbols plane, which the letters plane has no key for: the
+/// route is the numbers plane and then `#+=`, on this keyboard and on stock.
+@MainActor
+private func symbolsPlane(_ controller: KeyboardController) {
+  press(.plane(.numbers), controller)
+  press(.plane(.symbols), controller)
+}
+
+/// **The word after a symbol is still a word, and it still gets the bar.**
+///
+/// Symbols such as `*` should not break words for text correction. A run reaches across a symbol so
+/// that a text replacement can span one, and the bar used to be read off the whole run —
+/// which has no constellation the moment there is a symbol in it, so `*hrllo` offered
+/// nothing at all. Measured against stock in Messages on 2026-09-08: stock predicts after
+/// several of these and this keyboard predicted after none. SPEC.md Appendix A.78.
+@MainActor
+@Test func aSymbolInFrontOfAWordLeavesThePredictionStanding() {
+  let (controller, document) = typing()
+  symbolsPlane(controller)
+  strike("*", controller)
+  press(.plane(.letters), controller)
+  type("hrllo", into: controller)
+
+  // Lowercase, because the asterisk clears the capital armed for the start of a message,
+  // which is what stock does: A.80 and the test below.
+  #expect(document.text == "*hrllo")
+  #expect(controller.bar.literal == "*hrllo")
+  #expect(controller.bar.primary == "*hello")
+}
+
+/// The same with nothing armed, which is the plain reading of the rule: the symbol is in
+/// front of the word and the word is predicted on its own.
+@MainActor
+@Test func aSymbolMidSentenceLeavesThePredictionStanding() {
+  let (controller, document) = typing()
+  type("go", into: controller)
+  press(.space, controller)
+  press(.plane(.numbers), controller)
+  strike("-", controller)
+  press(.plane(.letters), controller)
+  type("hrllo", into: controller)
+
+  #expect(document.text == "Go -hrllo")
+  #expect(controller.bar.literal == "-hrllo")
+  #expect(controller.bar.primary == "-hello")
+}
+
+/// **A bubble carries the characters in front of the word as well**, because tapping it
+/// rewrites the run and a bubble that showed only the word would delete the symbol.
+@MainActor
+@Test func tappingTheBubbleAfterASymbolKeepsTheSymbol() {
+  let (controller, document) = typing()
+  press(.plane(.numbers), controller)
+  strike("-", controller)
+  press(.plane(.letters), controller)
+  type("hrllo", into: controller)
+  controller.commitBubble(.primary, text: controller.bar.primary!)
+
+  #expect(document.text == "-hello ")
+}
+
+/// **The capital survives the correction**, which it did not while the whole run was cased
+/// by its first character: a run beginning with a symbol is `.lower`, so correcting
+/// `*Hrllo` put `*hello` in the field and took back a capital the person had typed.
+@MainActor
+@Test func aCorrectionAfterASymbolKeepsTheCapitalThatWasTyped() {
+  let (controller, document) = typing()
+  symbolsPlane(controller)
+  strike("*", controller)
+  press(.plane(.letters), controller)
+  // Struck rather than left to the field: the symbol clears the automatic capital, so this
+  // is a capital the person asked for.
+  press(.shift, controller)
+  type("hrllo", into: controller)
+  #expect(document.text == "*Hrllo")
+
+  press(.space, controller)
+  #expect(document.text == "*Hello ")
+}
+
+// MARK: - What a symbol does to the capital
+
+/// **A symbol clears the capital armed for the start of a message**, which is stock's
+/// behaviour and was not this keyboard's: `*Teh` where stock types `*teh`. The one-shot was
+/// never recomputed after a struck character, so it sat there through the symbol. SPEC.md
+/// Appendix A.80.
+@MainActor
+@Test func aSymbolAtTheStartOfAMessageClearsTheCapital() {
+  let (controller, document) = typing()
+  symbolsPlane(controller)
+  strike("*", controller)
+  press(.plane(.letters), controller)
+  type("teh", into: controller)
+
+  #expect(document.text == "*teh")
+}
+
+/// **An opening mark is the exception, and it is a measured one.** Of the 45 keys on the two
+/// symbol planes, `(` and the two quotes are the only ones stock leaves the capital
+/// standing through. A bracket is not one of them.
+@MainActor
+@Test func anOpeningParenthesisLeavesTheCapitalStanding() {
+  let (controller, document) = typing()
+  press(.plane(.numbers), controller)
+  strike("(", controller)
+  press(.plane(.letters), controller)
+  type("teh", into: controller)
+
+  #expect(document.text == "(Teh")
+}
+
+/// **The mark does not begin a sentence, it only declines to end the one before it.** So it
+/// carries a capital that a terminator had already armed, and invents none mid-sentence.
+@MainActor
+@Test func anOpeningParenthesisCarriesTheCapitalButDoesNotInventOne() {
+  let (afterTerminator, terminated) = typing()
+  type("hi", into: afterTerminator)
+  press(.plane(.numbers), afterTerminator)
+  strike(".", afterTerminator)
+  press(.plane(.letters), afterTerminator)
+  press(.space, afterTerminator)
+  press(.plane(.numbers), afterTerminator)
+  strike("(", afterTerminator)
+  press(.plane(.letters), afterTerminator)
+  type("teh", into: afterTerminator)
+  #expect(terminated.text == "Hi. (Teh")
+
+  let (midSentence, running) = typing()
+  type("go", into: midSentence)
+  press(.space, midSentence)
+  press(.plane(.numbers), midSentence)
+  strike("(", midSentence)
+  press(.plane(.letters), midSentence)
+  type("teh", into: midSentence)
+  #expect(running.text == "Go (teh")
+}
+
+/// **A word with a character in it the matcher never scored still has no prediction**, and
+/// that is unchanged: a constellation is defined over taps, and the apostrophe and the
+/// digit are struck characters inside a word rather than boundaries between two.
+@MainActor
+@Test func aWordWithAnApostropheInItStillHasNoPrediction() {
+  let (controller, _) = typing()
+  type("don", into: controller)
+  press(.plane(.numbers), controller)
+  strike(SmartPunctuation.apostrophe, controller)
+  type("t", into: controller)
+
+  #expect(!controller.bar.hasPrediction)
 }
 
 // MARK: - The quote keys
@@ -275,19 +447,19 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
   #expect(document.text == "cat don't ")
 }
 
-/// The period key an address field gets is a punctuation key, not a letter key, and the
+/// The period key a search field gets is a literal key, not a letter key, and the
 /// difference is the whole reason it has its own role: it ends the word in progress and
 /// the matcher never sees where it was struck. SPEC.md Appendix A.14.
 @MainActor
 @Test func theAddressFieldsPeriodKeyEndsTheWordAndInsertsAPeriod() {
   let (controller, document) = typing()
-  document.traits = DocumentTraits(autocapitalization: .none, wantsPeriodKey: true)
+  document.traits = DocumentTraits(autocapitalization: .none, bottomRow: .webSearch)
   controller.attach(document)
 
   type("word", into: controller)
   #expect(controller.bar.literal == "word")
 
-  let period = controller.geometry.keys.first { $0.role == .punctuation(".") }!
+  let period = controller.geometry.keys.first { $0.role == .literal(".") }!
   controller.handle(period, at: period.center)
   #expect(document.text == "word.")
   #expect(controller.bar.literal.isEmpty)
@@ -296,7 +468,7 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
   let (plain, plainDocument) = typing()
   plainDocument.traits = .unspecified
   plain.attach(plainDocument)
-  #expect(plain.geometry.keys.allSatisfy { $0.role != .punctuation(".") })
+  #expect(plain.geometry.keys.allSatisfy { $0.role != .literal(".") })
 }
 
 /// A field that turns smart quotes off gets the ASCII characters, which is the one place
@@ -326,6 +498,44 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
   #expect(controller.plane == .numbers)
   strike(SmartPunctuation.apostrophe, controller)
   #expect(controller.plane == .letters)
+}
+
+/// **A space ends the run a plane was entered for and hands the keyboard back**, and a
+/// space struck before anything else on that plane does not, because there is no run to
+/// end. Both halves measured on stock 2026-09-06 in Messages' compose field on the 402pt
+/// simulator, by reading the top-left cap's ink out of each screenshot: `123` then space
+/// stayed on numbers twice over, and `123` then `1` then space came back to letters. See
+/// `PlaneVisit` for the four cases and for what was not measured.
+@MainActor
+@Test func aSpaceEndsTheRunTheNumbersPlaneWasEnteredFor() {
+  let (controller, document) = typing()
+
+  // Nothing struck yet, so the space ends nothing and the plane stays.
+  press(.plane(.numbers), controller)
+  press(.space, controller)
+  #expect(controller.plane == .numbers)
+  #expect(document.text == " ")
+
+  // A digit begins the run, and the next space ends it.
+  strike("5", controller)
+  #expect(controller.plane == .numbers)
+  press(.space, controller)
+  #expect(controller.plane == .letters)
+  #expect(document.text == " 5 ")
+
+  // The symbols plane goes back to letters and not to numbers, which is the one place a
+  // "return to the previous plane" reading would differ.
+  press(.plane(.numbers), controller)
+  press(.plane(.symbols), controller)
+  strike("#", controller)
+  press(.space, controller)
+  #expect(controller.plane == .letters)
+
+  // And arriving on a plane starts a fresh run: the space that just fired does not carry
+  // over into the next visit.
+  press(.plane(.numbers), controller)
+  press(.space, controller)
+  #expect(controller.plane == .numbers)
 }
 
 // MARK: - Casing across a commit
@@ -387,8 +597,8 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
   type("dont", into: controller)
   #expect(controller.bar.literal == "Dont")
   #expect(controller.bar.primary == "Don't")
-  controller.commitBubble(controller.bar.primary!)
-  #expect(document.text == "Don't")
+  controller.commitBubble(.primary, text: controller.bar.primary!)
+  #expect(document.text == "Don't ")
 }
 
 @MainActor
@@ -496,8 +706,8 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
 
 /// **Every boundary commits, and the table is the point rather than the comma.**
 ///
-/// Jonah, 2026-09-06 12:59: "if i put a comma on th nd ofna word then type space  an easy
-/// clrrection, is often missed". The comma was the report; the defect was that `endWord()`
+/// A comma typed after a word, then a space, missed an easy correction. The comma was the report;
+/// the defect was that `endWord()`
 /// discarded the word at every boundary in `handle`, so by the time the space arrived
 /// there was nothing left to correct. A test of the comma alone would pass with the period
 /// and the digits still dropping their corrections, which is how the defect survived a
@@ -523,7 +733,10 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
         strike("5", $0)
       }, "hello5"
     ),
-    ("the plane key alone", { press(.plane(.numbers), $0) }, "hello"),
+    // **The plane key alone is deliberately not on this list any more.** It inserts no
+    // character, so it ends no word, and the correction waits for the character that
+    // arrives on the plane it switched to. That is the change of 2026-09-08 that let a
+    // shortcut span the trip: SPEC.md A.74, and the case below holds it.
   ]
   for (name, boundary, expected) in cases {
     let (controller, document) = typing()
@@ -532,6 +745,25 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
     boundary(controller)
     #expect(document.text == expected, "\(name): got \(document.text.debugDescription)")
   }
+}
+
+/// **The plane key on its own corrects nothing, and the next character corrects everything
+/// the plane key used to.**
+///
+/// It is the companion to the list above rather than an exception to it: what commits a
+/// word is a character that ends it, and the plane key is the one key in the keyboard that
+/// inserts nothing at all. Before 2026-09-08 it committed, which is why a shortcut could
+/// never reach across it. SPEC.md Appendix A.74.
+@MainActor
+@Test func thePlaneKeyCorrectsNothingByItself() {
+  let (controller, document) = typing()
+  press(.shift, controller)
+  type("hrllo", into: controller)
+  press(.plane(.numbers), controller)
+  #expect(document.text == "hrllo")
+
+  strike(",", controller)
+  #expect(document.text == "hello,")
 }
 
 /// **The apostrophe is not a boundary, and that is why it keeps its own case.**
@@ -553,3 +785,106 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
   press(.space, controller)
   #expect(document.text == "don\u{2019}t ")
 }
+
+// MARK: - The double-space period (SPEC.md A.96)
+
+/// A keyboard whose "." Shortcut is stated rather than read off the simulator.
+@MainActor
+private func typingWithPeriodShortcut(_ on: Bool) -> (KeyboardController, FakeDocument) {
+  let document = FakeDocument()
+  let controller = KeyboardController(
+    width: 430, lexicon: EnglishLexicon.make(), document: document, autocorrection: { .standard },
+    periodShortcut: { on })
+  return (controller, document)
+}
+
+/// Stock's own example: two quick spaces after a word are a period and a space, and the
+/// sentence after it starts with a capital.
+@MainActor
+@Test func twoQuickSpacesAfterAWordAreAPeriod() {
+  let (controller, document) = typingWithPeriodShortcut(true)
+  type("hi", into: controller)
+  press(.space, controller, at: 10)
+  press(.space, controller, at: 10.3)
+  #expect(document.text == "Hi. ")
+  #expect(controller.isShifted)
+}
+
+/// The window is stock's, measured: 1.25 s still makes the period and 1.3 s does not.
+@MainActor
+@Test func aSlowSecondSpaceIsASpace() {
+  let (controller, document) = typingWithPeriodShortcut(true)
+  type("hi", into: controller)
+  press(.space, controller, at: 10)
+  press(.space, controller, at: 11.3)
+  #expect(document.text == "Hi  ")
+}
+
+/// **The system switch is the whole of whether it happens.** Off, two quick spaces are two
+/// spaces and nothing else is different.
+@MainActor
+@Test func theSystemSwitchOffLeavesTwoSpaces() {
+  let (controller, document) = typingWithPeriodShortcut(false)
+  type("hi", into: controller)
+  press(.space, controller, at: 10)
+  press(.space, controller, at: 10.3)
+  #expect(document.text == "Hi  ")
+}
+
+/// A third quick space is a plain space, because `. ` is in front of it. Stock does the same.
+@MainActor
+@Test func aThirdQuickSpaceIsASpace() {
+  let (controller, document) = typingWithPeriodShortcut(true)
+  type("hi", into: controller)
+  press(.space, controller, at: 10)
+  press(.space, controller, at: 10.3)
+  press(.space, controller, at: 10.6)
+  #expect(document.text == "Hi.  ")
+}
+
+/// The correction goes in before the period, which is stock's order (A.96 measured `teh` and
+/// two spaces giving `the.`): here `dont` and two spaces is `don't. `, never `dont. `.
+@MainActor
+@Test func theCorrectionLandsBeforeThePeriod() {
+  let (controller, document) = typingWithPeriodShortcut(true)
+  press(.shift, controller)
+  type("dont", into: controller)
+  press(.space, controller, at: 10)
+  press(.space, controller, at: 10.3)
+  #expect(document.text == "don't. ")
+}
+
+/// **Anything inserted between the two spaces ends the pair.** `hi`, space, `x`, space is a
+/// word after a space, and the second space has a letter in front of it, not the first space.
+@MainActor
+@Test func aCharacterBetweenTheSpacesEndsThePair() {
+  let (controller, document) = typingWithPeriodShortcut(true)
+  type("hi", into: controller)
+  press(.space, controller, at: 10)
+  type("a", into: controller)
+  press(.space, controller, at: 10.3)
+  press(.space, controller, at: 10.6)
+  // The pair is the last two spaces, and it is a pair: the period follows `a`.
+  #expect(document.text == "Hi a. ")
+}
+
+/// A delete between them leaves no space in front of the second, so it is a plain space.
+@MainActor
+@Test func aDeleteBetweenTheSpacesLeavesASpace() {
+  let (controller, document) = typingWithPeriodShortcut(true)
+  type("hi", into: controller)
+  press(.space, controller, at: 10)
+  press(.delete, controller, at: 10.1)
+  press(.space, controller, at: 10.3)
+  #expect(document.text == "Hi ")
+}
+
+/// An empty field: two quick spaces make no period, because there is nothing to end.
+@MainActor
+@Test func twoSpacesInAnEmptyFieldAreSpaces() {
+  let (controller, document) = typingWithPeriodShortcut(true)
+  press(.space, controller, at: 10)
+  press(.space, controller, at: 10.3)
+  #expect(document.text == "  ")
+}
+

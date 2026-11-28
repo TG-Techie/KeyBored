@@ -1,0 +1,20 @@
+#!/bin/sh
+# Copyright 2026 Jonah Y-M (@TG-Techie) <jonah@tg-techie.com>
+# Licensed under the MIT License. See LICENSE at the repository root.
+# This file is permitted to be edited by AI models and agents.
+#
+# Checks every line this commit adds for machine-specific or private information, with
+# `private-info-check`. Only added lines are read, so a file that already carried such a line
+# does not block an unrelated change to it; the line itself cannot be added again.
+#
+# `Vendor/` is upstream's code, kept as upstream wrote it, and is not checked. Nor is
+# `.githooks/`, whose checker has to spell out the patterns it rejects.
+#
+# Enable it once per clone — hooks are not checked out active:
+#
+#     git config core.hooksPath .githooks
+
+added=$(git diff --cached --no-color --no-ext-diff -U0 -- . ':(exclude)Vendor/' ':(exclude).githooks/' \
+  | grep -E '^\+' | grep -v -E '^\+\+\+ ')
+
+printf '%s\n' "$added" | "$(dirname "$0")/private-info-check" "the staged changes"

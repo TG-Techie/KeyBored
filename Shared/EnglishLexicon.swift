@@ -21,6 +21,13 @@ public enum EnglishLexicon {
   /// the acknowledgments its authors require, and why the list grew fourfold.
   public static let wordListResource = "12dicts-2of12inf-lowercase"
 
+  /// The table of how commonly each word is used. Only swiping reads it. `WordBands`.
+  static let bandTableResource = "12dicts-frequency-bands"
+
+  static func bands(for lexicon: Lexicon) -> WordBands {
+    WordBands(table: data(ofResource: bandTableResource), lexicon: lexicon)
+  }
+
   /// Contractions, whose tap form has no apostrophe so the user never leaves the letter
   /// plane and the constellation is computed over letters alone.
   ///
@@ -59,19 +66,25 @@ public enum EnglishLexicon {
   /// resource rather than quietly returning an empty list. A keyboard that silently
   /// predicts nothing is the failure that would take longest to notice.
   public static func words() -> [String] {
-    guard let url = Bundle(for: BundleToken.self)
-      .url(forResource: wordListResource, withExtension: "txt")
+    text(ofResource: wordListResource).split(whereSeparator: \.isNewline).map(String.init)
+  }
+
+  /// A bundled text file, whole.
+  static func text(ofResource name: String) -> String {
+    String(decoding: data(ofResource: name), as: UTF8.self)
+  }
+
+  private static func data(ofResource name: String) -> Data {
+    guard let url = Bundle(for: BundleToken.self).url(forResource: name, withExtension: "txt")
     else {
       fatalError(
-        "\(wordListResource).txt is missing from the bundle. It is listed in project.yml "
+        "\(name).txt is missing from the bundle. It is listed in project.yml "
           + "under each target's sources; regenerate the project with `xcodegen generate`.")
     }
-    guard let data = FileManager.default.contents(atPath: url.path),
-      let contents = String(data: data, encoding: .utf8)
-    else {
-      fatalError("\(wordListResource).txt is in the bundle but could not be read as UTF-8.")
+    guard let data = FileManager.default.contents(atPath: url.path) else {
+      fatalError("\(name).txt is in the bundle but could not be read.")
     }
-    return contents.split(whereSeparator: \.isNewline).map(String.init)
+    return data
   }
 
   /// Entries sharing a tap form all survive, so "its" yields both "its" and "it's" and

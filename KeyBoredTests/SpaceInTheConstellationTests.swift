@@ -14,7 +14,7 @@ import UIKit
 private let widths: [CGFloat] = [390, 402, 430, 440]
 
 private func lettersGeometry(_ width: CGFloat) -> KeyboardGeometry {
-  KeyboardGeometry(width: width, plane: .letters, hasGlobeKey: true)
+  KeyboardGeometry(width: width, plane: .letters, inputModeKey: .globe)
 }
 
 /// **The change to the cost function does not move a single letter-to-letter score.**
@@ -28,8 +28,7 @@ private func lettersGeometry(_ width: CGFloat) -> KeyboardGeometry {
 /// It is asserted rather than argued because the argument is only as good as the claim
 /// that every letter key is the standard width, and that is a fact about the geometry that
 /// a future change could quietly break. If this test ever fails by more than the tolerance
-/// below, the tuning has moved and the correction quality Jonah reported at 02:31 on
-/// 2026-09-06 is downstream of it.
+/// below, the tuning has moved, and any drop in correction quality is downstream of it.
 ///
 /// **The tolerance is one ULP and it is not slack, it is a finding.** The bottom letter
 /// row's keys are not built from `keyWidth`; they are built from
@@ -116,7 +115,7 @@ func spaceWinsInsideItsOwnCap(width: CGFloat) {
     "the space bar's neighbourhood has no letters in it, so nothing can be recovered")
 }
 
-/// The two halves of Jonah's rule, as behaviour rather than as scores.
+/// The two halves of the nearest-character rule, as behaviour rather than as scores.
 ///
 /// A finger that lands on the space bar but nearer a letter types the letter, and a finger
 /// that lands low on a letter but nearer the space bar ends the word. Before this, the cap
@@ -151,7 +150,7 @@ func spaceWinsInsideItsOwnCap(width: CGFloat) {
     switch key.role {
     case .letter, .space:
       #expect(scored.contains(key.id), "\(key.role) should be a point in the constellation")
-    case .shift, .delete, .plane, .nextKeyboard, .newline, .punctuation:
+    case .shift, .delete, .plane, .emoji, .nextKeyboard, .newline, .literal:
       #expect(!scored.contains(key.id), "\(key.role) enters no character and must not be scored")
     }
     // Every key, scored or not, is still a key the keyboard can be struck on.

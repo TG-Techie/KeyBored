@@ -105,9 +105,8 @@ list predicts better than an 80k one until frequency weighting lands.
 What that missed is which mistake each list makes. A word that is **absent** cannot be
 offered, and worse, it cannot defend itself: the commit rule replaced what was typed
 whenever a candidate came close enough, and a word not in the list has no entry of its own
-to be close. Reported 2026-09-06, in his words: "It also make a bunch of poor corrections
-like editinf to doting and/or often drooping an s to turn it into a wholehxdifferent
-word", and separately, "there are some missing words". Both are this. `editing` was not in
+to be close. Reported 2026-09-06: the corrector made poor corrections on ordinary words (for example
+"editing" turned into "doting"), and some words were missing. Both are this. `editing` was not in
 the list, so `exciting` won it — reproduced on a simulator, in Safari's address field,
 before the change.
 
@@ -123,3 +122,31 @@ Appendix A.16.
 Frequency weighting is still the real answer and is still unbuilt. When it lands, 12dicts'
 `2+2+3frq` (33,260 words in BYU usage-frequency order) is the obvious candidate, and it is
 AGID-dependent exactly as this list is, under the terms quoted above.
+
+## `12dicts-frequency-bands.txt`
+
+60,815 lines of `word band`, for the words of the bundled list that 12dicts ranks. Band 1 is the most
+used and 21 the least. Derived 2026-11-24 by `tools/wordbands.py` from `2+2+3frq` and `2+2+3lem` in
+the same **12dicts 6.0.2** archive as the list above, downloaded again that day from the same address
+(HTTP 200, 1,992,138 bytes), under the same terms and with the same acknowledgments.
+
+`2+2+3frq` leaves out regular inflections, so `going` and `looked` are not ranked under their own
+verbs. They take their headword's band plus one, with the headword read from `2+2+3lem`. The plus one
+is this project's. It also gives a few rare words a common verb's band: `dos` comes out near `does`.
+
+Only swiping reads it. Typing has no frequency term (SPEC.md 5.4 and A.103).
+
+## `emoji.txt`
+
+Every emoji of Unicode 17.0, in the keyboard's order, with its short name, the words people look for it
+by, and its skin tones. 3,944 sequences. Written 2026-11-25 by `tools/emoji-data.pl` from three files
+downloaded that day: `emoji-test.txt` from `https://unicode.org/Public/emoji/17.0/`, and the English
+`annotations.json` of CLDR 48.0.0's `cldr-annotations-full` and `cldr-annotations-derived-full`.
+
+`@` starts a category, named as iOS names it. `+` starts one of Unicode's subgroups, whose words are
+searched too. Every other line is five fields between tabs: the emoji, its name, its words between
+bars, its toned forms between spaces, and the emoji version that added it.
+
+Copyright 1991-2026 Unicode, Inc., under the Unicode License V3, which asks that the notice travel with
+the data: it is in `KeyBored/Credits/Unicode-LICENSE.txt` and on the app's Credits screen. The licence was accepted
+on 2026-11-25.

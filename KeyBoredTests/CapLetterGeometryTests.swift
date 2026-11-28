@@ -10,7 +10,7 @@ import UIKit
 
 /// **The letter's baseline sits where stock's does, in both shift states.**
 ///
-/// Reported by Jonah 2026-09-06 at 14:26 against 0.0.14: "The verticla oddaetnisnstillcalifhtlynoff".
+/// Reported against 0.0.14.
 /// Measured against stock in the same Contacts field on a 402pt simulator, ours sat 4px low
 /// with a capital and 7px low with a minuscule, on all three letter rows. The cause is that
 /// a label centres its line box and a line box is not where the ink is (SPEC.md 8.2), so the
@@ -25,7 +25,7 @@ import UIKit
   let geometry = KeyboardGeometry(width: width, plane: .letters)
   let view = KeyboardView(
     frame: CGRect(x: 0, y: 0, width: width, height: StockMetrics.totalHeight(forWidth: width)))
-  view.configure(geometry: geometry, shift: .off, needsNextKeyboard: false)
+  view.configure(geometry: geometry, shift: .off)
   let cap = geometry.keys.first { $0.letter == "x" }!.frame
 
   /// The bottom of the letter's ink inside the cap, in points, or nil if nothing was drawn.
@@ -35,7 +35,11 @@ import UIKit
     let scale: CGFloat = 3
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
-    format.opaque = true
+    // Not opaque: a light cap is a material (`KeyCap.Fill.resting`), and `layer.render`
+    // draws a material as nothing at all, so an opaque render put a black letter on a
+    // black cap and found no ink. The render is composited over the plate colour for the
+    // appearance instead, which is what sits under a cap in a host.
+    format.opaque = false
     let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
       view.layer.render(in: UIGraphicsGetCurrentContext()!)
     }
@@ -46,6 +50,9 @@ import UIKit
       data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
       space: CGColorSpaceCreateDeviceRGB(),
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.setFillColor(
+      KeyboardView.plateColor.resolvedColor(with: view.traitCollection).cgColor)
+    context.fill(CGRect(x: 0, y: 0, width: w, height: h))
     context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
     // Inset well inside the corner radius, because the plate shows through the rounded
     // corners and the plate is the one thing on screen that is not the cap or the letter.

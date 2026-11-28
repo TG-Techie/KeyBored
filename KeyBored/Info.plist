@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- Export compliance, declared by Jonah on 2026-09-05: the app uses no encryption.
+  <!-- Export compliance, declared 2026-09-05: the app uses no encryption.
        It contains no cryptography and does no networking at all — no CryptoKit, no
        CommonCrypto, no Security framework, no URLSession, no third-party dependency, and
        the keyboard has no Full Access so iOS would not let it reach the network anyway.
@@ -29,6 +29,65 @@
        does not fit, and "BoreKey" is seven characters against a fifteen-character
        budget. Not verified on a device: if the old name ever shows up in Settings, this
        is the key it came from. -->
+  <!-- dictation-trial branch. TCC attributes a microphone request from the keyboard
+       extension to this app's bundle id and looks for the usage string here, not in the
+       extension's Info.plist: measured on a 430pt simulator, 2026-09-11, "Refusing authorization
+       request for service kTCCServiceMicrophone and subject
+       Sub:{com.tg-techie.app.keybored} ... without NSMicrophoneUsageDescription key" with
+       the string present in the extension's plist only. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Dictation trial: to transcribe what you say, on this device.</string>
+  <!-- dictation-trial branch. The keyboard opens this app on borekey://dictate to start a
+       dictation, because the extension cannot capture audio (SPEC.md A.91); the audio
+       background mode is what lets the capture continue after the person swipes back to
+       the host. -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.tg-techie.app.keybored</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>borekey</string>
+      </array>
+    </dict>
+  </array>
+  <!-- Audio files, so a recording can be shared to BoreKey from another app's share sheet and
+       transcribed (SPEC.md A.110). Voice Memos keeps its recordings out of Files, so
+       the share sheet is the way in from there. Alternate rank: BoreKey is never the app that
+       opens audio by default. Opened in place, so iOS lends the file rather than copying it
+       into the app; FileTranscriber reads it and keeps nothing. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Audio</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.audio</string>
+      </array>
+    </dict>
+  </array>
+  <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
+  <!-- A recording being transcribed keeps going when the person leaves the app, as a continued
+       processing task, one identifier per run under this prefix. ContinuedWork.swift; SPEC.md A.110. -->
+  <key>BGTaskSchedulerPermittedIdentifiers</key>
+  <array>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER).transcribe.*</string>
+  </array>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>audio</string>
+  </array>
+  <!-- The Live Activity that shows the microphone while the app holds it, drawn by the
+       BoreKey Live Activity extension. SPEC.md A.101. -->
+  <key>NSSupportsLiveActivities</key>
+  <true/>
   <key>UILaunchScreen</key>
   <dict/>
   <key>UIApplicationSceneManifest</key>

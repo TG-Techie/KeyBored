@@ -12,6 +12,9 @@ public enum EntrySource: String, Sendable {
   case contraction
   case idiom
   case textReplacement
+  /// A word iOS handed the keyboard in its supplementary lexicon, which on a phone with
+  /// contacts includes the names in them. `WordSource.systemLexicon`.
+  case systemLexicon
   case userAdded
 }
 

@@ -7,7 +7,7 @@
        user-facing name is written. A literal here would be a second copy that nothing
        keeps in step, and this is the string a person actually reads — it names the
        keyboard in Settings and on the globe key. -->
-  <!-- Export compliance, declared by Jonah on 2026-09-05: the app uses no encryption.
+  <!-- Export compliance, declared 2026-09-05: the app uses no encryption.
        It contains no cryptography and does no networking at all — no CryptoKit, no
        CommonCrypto, no Security framework, no URLSession, no third-party dependency, and
        the keyboard has no Full Access so iOS would not let it reach the network anyway.
@@ -45,7 +45,7 @@
       <key>PrimaryLanguage</key>
       <string>en-US</string>
       <key>RequestsOpenAccess</key>
-      <false/>
+      <true/>
     </dict>
     <key>NSExtensionPointIdentifier</key>
     <string>com.apple.keyboard-service</string>

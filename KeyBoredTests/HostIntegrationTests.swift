@@ -24,7 +24,8 @@ import Testing
 /// passing, because all forty accidentally kept the document alive.
 @MainActor
 private final class Sink {
-  var text = ""
+  var contents = DocumentContents()
+  var text: String { contents.text }
 }
 
 @MainActor
@@ -35,11 +36,14 @@ private final class SinkDocument: TextDocument {
     self.sink = sink
   }
 
-  var textBeforeInput: String? { sink.text }
+  var textBeforeInput: String? { sink.contents.before }
   var traits: DocumentTraits = .unspecified
 
-  func insertText(_ text: String) { sink.text.append(text) }
-  func deleteBackward() { if !sink.text.isEmpty { sink.text.removeLast() } }
+  func insertText(_ text: String) { sink.contents.insert(text) }
+  func deleteBackward() { sink.contents.deleteBackward() }
+  func moveCursor(byCharacterOffset offset: Int) {
+    sink.contents.moveCursor(byCharacterOffset: offset)
+  }
 }
 
 @MainActor
@@ -140,12 +144,21 @@ private func contrast(_ one: UIColor, _ other: UIColor) -> CGFloat {
 /// something other than the keyboard changes the field.
 @MainActor
 private final class HostEditableDocument: TextDocument {
-  var text = ""
+  private var contents = DocumentContents()
 
-  var textBeforeInput: String? { text }
+  var text: String {
+    get { contents.text }
+    set { contents.replaceAll(with: newValue) }
+  }
+
+  var textBeforeInput: String? { contents.before }
   var traits: DocumentTraits = .unspecified
-  func insertText(_ text: String) { self.text.append(text) }
-  func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+
+  func insertText(_ text: String) { contents.insert(text) }
+  func deleteBackward() { contents.deleteBackward() }
+  func moveCursor(byCharacterOffset offset: Int) {
+    contents.moveCursor(byCharacterOffset: offset)
+  }
 }
 
 @MainActor
@@ -164,7 +177,7 @@ private func type(_ characters: String, on controller: KeyboardController) {
   }
 }
 
-/// The bug Jonah found by typing into Safari: clear the field with the host's own clear
+/// The bug found by typing into Safari: clear the field with the host's own clear
 /// button, type again, and the keyboard stayed lowercase where the stock one capitalizes.
 @MainActor
 @Test func clearingTheFieldFromTheHostReArmsTheCapital() {

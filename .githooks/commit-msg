@@ -30,3 +30,7 @@ awk 'NF == 0 { blank++; next } { while (blank-- > 0) print ""; blank = 0; print 
   "$tmp" > "$msg"
 
 rm -f "$tmp"
+
+# Then the rest of the message is held to the same rule as the files: nothing from one machine
+# or from a private record. Git's own comment lines are not part of the message.
+grep -v '^#' "$msg" | "$(dirname "$0")/private-info-check" "the commit message"
