@@ -9881,3 +9881,23 @@ written 0, without presenting the keyboard again: `"--...'` came back as ASCII, 
 **Not measured:** dark appearance, a physical device, the keyboard in any host but Messages, and a field
 that sets `smartQuotesType` or `smartDashesType`. `RELEASING.md` requires both appearances on a device
 before an upload.
+
+### A.115 — Email Diagnostics, and why the addresses are not in the source
+
+The Dictation screen's Diagnostics section has an Email Diagnostics button beside Copy Diagnostics. It opens
+`mailto:<to>?cc=<cc>&subject=<name> diagnostics&body=<report>` through `openURL`, so the message is composed in
+whichever mail app the phone has set as default, and nothing is sent by this app. `DiagnosticsMail` builds the
+link: every query value is percent-encoded down to the unreserved characters, because a report contains `&`
+and `+`, and the address keeps its literal `+` in the path as RFC 6068 has it.
+
+**The recipients are build settings, not source.** `DIAGNOSTICS_EMAIL_TO` and `DIAGNOSTICS_EMAIL_CC` come
+from the builder's untracked `Local.xcconfig` (`Signing.xcconfig` documents the names), land in the app's
+`Info.plist` as `DiagnosticsEmailTo` and `DiagnosticsEmailCc`, and are read back off the bundle. An unset
+setting expands to an empty string, `isAvailable` is false, and the button is not drawn. So a clone of the
+public repository builds and runs with no recipient, and the project carries nobody's address. Measured
+2026-12-17 on the simulator build: the plist of a build made with the settings carries the To address; the
+plist of a build made from a tree with no `Local.xcconfig` carries neither key's value.
+
+**Not measured:** the button on a screen, in either appearance; a device; a phone with no mail app (the
+`mailto:` open then does nothing visible, and the button gives no sign of it); a report long enough for a mail
+client to truncate the body.

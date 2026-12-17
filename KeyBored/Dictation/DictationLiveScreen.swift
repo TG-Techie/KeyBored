@@ -30,6 +30,8 @@ import UIKit
 struct DictationLiveScreen: View {
   @Environment(DictationRecorder.self) private var recorder
   @State private var diagnosticsCopy = CopyConfirmation(idleTitle: "Copy Diagnostics")
+  @Environment(\.openURL) private var openURL
+  private let diagnosticsMail = DiagnosticsMail.current
 
   private var state: DictationRecorder.DictationState { recorder.state }
 
@@ -71,6 +73,17 @@ struct DictationLiveScreen: View {
           }
           .contentTransition(.symbolEffect(.replace))
           .sensoryFeedback(.success, trigger: diagnosticsCopy.justCopied) { _, copied in copied }
+          // Only on a build that was given a recipient (`DiagnosticsMail`); a build without one
+          // draws nothing here rather than a button that cannot go anywhere.
+          if diagnosticsMail.isAvailable {
+            Button("Email Diagnostics", systemImage: "envelope") {
+              if let link = diagnosticsMail.url(
+                subject: "\(Branding.displayName) diagnostics", report: recorder.diagnosticReport)
+              {
+                openURL(link)
+              }
+            }
+          }
         } footer: {
           Text(SettingsFooter.copyDiagnostics)
         }

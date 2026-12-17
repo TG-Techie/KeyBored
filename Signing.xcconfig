@@ -17,4 +17,9 @@
 //
 //     xcodebuild -scheme KeyBored -destination generic/platform=iOS archive \
 //       -archivePath build/KeyBored.xcarchive DEVELOPMENT_TEAM=YOURTEAMID
+// The Email Diagnostics button's addresses are kept the same way, and without them the button is
+// not drawn (`DiagnosticsMail`). Add them to Local.xcconfig as well:
+//
+//     DIAGNOSTICS_EMAIL_TO = reports@example.com
+//     DIAGNOSTICS_EMAIL_CC = copy@example.com
 #include? "Local.xcconfig"

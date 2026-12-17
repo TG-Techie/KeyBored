@@ -10,6 +10,13 @@
        asked on every upload. Do not delete this as unexplained: without it a build uploads
        successfully and is then never distributed to any tester, which is a failure that
        looks like success. -->
+  <!-- Where the Email Diagnostics button sends a report, from build settings the builder keeps
+       in the untracked Local.xcconfig. Unset, each expands to an empty string and the button is
+       not drawn. See DiagnosticsMail. -->
+  <key>DiagnosticsEmailTo</key>
+  <string>$(DIAGNOSTICS_EMAIL_TO)</string>
+  <key>DiagnosticsEmailCc</key>
+  <string>$(DIAGNOSTICS_EMAIL_CC)</string>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
   <!-- CFBundleName is deliberately not set here. It cannot be: with
