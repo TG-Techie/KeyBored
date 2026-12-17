@@ -79,6 +79,7 @@ final class EmojiPanel: UIView {
     hold.delegate = self
     hold.minimumPressDuration = StockMetrics.cursorHoldDelay
     grid.addGestureRecognizer(hold)
+    grid.hidesEdgeEffects()
     addSubview(grid)
   }
 
@@ -597,6 +598,19 @@ final class EmojiToneCard: UIView {
       onChoice?(choices[index])
     } else {
       onDismiss?()
+    }
+  }
+}
+
+extension UIScrollView {
+  /// No softening at the edges. iOS 26 blurs what scrolls under a scroll view's edge by default,
+  /// which is for content passing under a bar; on a phone it smeared the panel's section titles,
+  /// which sit at the grid's top edge with nothing over them (SPEC.md A.107).
+  /// Before iOS 26 there is no such effect to hide.
+  func hidesEdgeEffects() {
+    guard #available(iOS 26, *) else { return }
+    for effect in [topEdgeEffect, leftEdgeEffect, bottomEdgeEffect, rightEdgeEffect] {
+      effect.isHidden = true
     }
   }
 }

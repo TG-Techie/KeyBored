@@ -200,6 +200,12 @@ struct KeyboardSettingsSections: View {
       Text(SettingsFooter.pasteButton)
     }
 
+    Section {
+      Toggle("Clean Pasted Links", isOn: $settings.cleansLinksOnPaste)
+    } footer: {
+      Text(SettingsFooter.cleanLinks)
+    }
+
     // Where the keyboard's words come from, under the controls because each row is a
     // switch with a screen behind it rather than a thing to try. Each source has its own detail
     // screen and feature toggle (on by default where permissions permit), and those screens carry

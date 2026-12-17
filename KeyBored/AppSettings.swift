@@ -157,6 +157,20 @@ final class AppSettings {
     }
   }
 
+  /// Whether tracking parameters come off links as they are pasted.
+  var cleansLinksOnPaste: Bool {
+    get {
+      access(keyPath: \.cleansLinksOnPaste)
+      _ = generation
+      return SharedSettings.cleansLinksOnPaste
+    }
+    set {
+      withMutation(keyPath: \.cleansLinksOnPaste) {
+        SharedSettings.setCleansLinksOnPaste(newValue)
+      }
+    }
+  }
+
   /// Whether the emoji panel counts what is inserted from it (SPEC.md A.107).
   var emojiHistory: Bool {
     get {

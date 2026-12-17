@@ -941,8 +941,9 @@ public struct KeyboardGeometry: Equatable, Sendable {
     bottomRow: BottomRow = .standard,
     posture: Posture = .portrait,
     release: StockRelease = .running,
+    strip: KeyboardMetrics.Strip = .bar,
   ) {
-    let metrics = KeyboardMetrics(width: width, posture: posture, release: release)
+    let metrics = KeyboardMetrics(width: width, posture: posture, release: release, strip: strip)
     self.metrics = metrics
     self.inputModeKey = inputModeKey
     // Asking for a field's row on a plane that does not draw one is not an error; the
@@ -961,7 +962,7 @@ public struct KeyboardGeometry: Equatable, Sendable {
 
     var keys: [Key] = []
     let rowHeight = metrics.rowHeight
-    let firstRowTop = metrics.barHeight
+    let firstRowTop = metrics.stripHeight
 
     func rowTop(_ row: Int) -> CGFloat {
       firstRowTop + CGFloat(row) * metrics.rowPitch
@@ -1204,7 +1205,7 @@ public struct KeyboardGeometry: Equatable, Sendable {
   /// state, there, and this function holds no rule about any one key.
   public func hitTest(_ point: CGPoint) -> Key? {
     if let direct = keys.first(where: { $0.frame.contains(point) }) { return direct }
-    guard point.y >= metrics.barHeight, point.y <= height else { return nil }
+    guard point.y >= metrics.stripHeight, point.y <= height else { return nil }
     return keys.filter { $0.reach.contains(point) }.min {
       Self.squaredDistance($0.center, point) < Self.squaredDistance($1.center, point)
     }

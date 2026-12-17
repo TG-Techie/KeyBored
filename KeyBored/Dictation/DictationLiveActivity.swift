@@ -171,9 +171,14 @@ final class DictationLiveActivity {
     let id = activity.id
     let updates = activity.activityStateUpdates
     Task { [weak self] in
-      for await state in updates where state == .dismissed || state == .ended {
-        await self?.removed(id)
-        return
+      for await state in updates {
+        // Every state iOS reports goes in the trail, `stale` included, so a report that shows the
+        // stale reading also shows when iOS decided it, against the refreshes that were returning.
+        Self.trail.noted("state \(state)")
+        if state == .dismissed || state == .ended {
+          await self?.removed(id)
+          return
+        }
       }
     }
   }
@@ -221,43 +226,14 @@ final class DictationLiveActivity {
   /// stale while the app still held the microphone, which the 150 s rule reads as an app that has
   /// quit. This says which of the two ways that happens it was: refreshes asked for and returned
   /// means iOS did not draw them; one asked for and never returned holds every call after it.
-  static var trail = Trail()
+  /// 12 entries held two minutes and a half of refreshes, which began after the stale reading it was
+  /// asked about, so it keeps 60; the `state` entries say when iOS went stale.
+  static let trail = CallTrail(keeping: 60)
 
-  struct Trail {
-    private struct Call {
-      let kind: String
-      let asked: Date
-      var returned: Date?
-    }
-
-    private var calls: [Call] = []
-    private var dropped = 0
-    private static let kept = 12
-
-    mutating func asked(_ kind: String, at now: Date = Date()) -> Int {
-      if calls.count == Self.kept {
-        calls.removeFirst()
-        dropped += 1
-      }
-      calls.append(Call(kind: kind, asked: now))
-      return dropped + calls.count - 1
-    }
-
-    mutating func returned(_ index: Int, at now: Date = Date()) {
-      let position = index - dropped
-      guard calls.indices.contains(position) else { return }
-      calls[position].returned = now
-    }
-
-    /// One line per call, oldest first: "refresh <time> returned <time>" or "… not returned".
-    var lines: [String] {
-      calls.map { call in
-        let asked = call.asked.formatted(date: .omitted, time: .standard)
-        let returned = call.returned.map {
-          "returned \($0.formatted(date: .omitted, time: .standard))"
-        } ?? "not returned"
-        return "\(call.kind) \(asked) \(returned)"
-      }
-    }
-  }
+  /// How much of the trail Copy Diagnostics carries: the last five minutes, and no more than 2,000
+  /// characters. The activity goes stale
+  /// after `staleAfter` without a refresh and is refreshed every `refreshInterval`, so five minutes holds
+  /// a stale state, the refreshes before it, and the update that began it.
+  nonisolated static let reportWindow: TimeInterval = 300
+  nonisolated static let reportCharacters = 2_000
 }

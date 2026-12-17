@@ -33,8 +33,19 @@ struct ParakeetPipelineTests {
     if await engine.availability(of: model) != .ready {
       try await engine.prepare(model) { _ in }
     }
-    try await engine.load(model)
+    let parts = CallTrail(keeping: 10)
+    let load = parts.asked("load")
+    try await engine.load(model) { parts.began($0, of: load) }
+    parts.returned(load)
     #expect(await engine.isLoaded(model))
+    // Each file is named as CoreML begins it, in the order FluidAudio loads them (A.113).
+    let named = parts.lines.dropFirst().map { $0.split(separator: " ").first.map(String.init) ?? "" }
+    #expect(
+      named == [
+        "Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc",
+        "decoder",
+      ])
+    print("PARAKEET LOAD PARTS", parts.lines)
     print("PARAKEET LOADED OK on \(ProcessInfo.processInfo.operatingSystemVersionString)")
   }
 
@@ -50,7 +61,7 @@ struct ParakeetPipelineTests {
     if await engine.availability(of: model) != .ready {
       try await engine.prepare(model) { _ in }
     }
-    try await engine.load(model)
+    try await engine.load(model) { _ in }
     let session = try await engine.makeSession(model: model, input: .microphone)
 
     var i = 0

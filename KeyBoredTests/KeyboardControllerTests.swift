@@ -41,7 +41,7 @@ private func typing() -> (KeyboardController, FakeDocument) {
   let document = FakeDocument()
   let controller = KeyboardController(
     width: 430, lexicon: EnglishLexicon.make(), document: document, autocorrection: { .standard },
-    periodShortcut: { false })
+    periodShortcut: { false }, smartPunctuation: { true })
   return (controller, document)
 }
 
@@ -484,6 +484,113 @@ private func strike(_ character: Character, _ controller: KeyboardController) {
   #expect(document.text == "\"'")
 }
 
+/// **Settings' Smart Punctuation is the whole of whether the quotes, dashes and ellipsis are
+/// smart**, and the keyboard reads it at each strike: off, every one of them goes in as the
+/// character on the key. Measured on stock 2026-12-17, SPEC.md A.114.
+@MainActor
+@Test func theSystemSwitchOffInsertsTheCharactersOnTheKeys() {
+  let document = FakeDocument()
+  let controller = KeyboardController(
+    width: 430, lexicon: EnglishLexicon.make(), document: document, autocorrection: { .standard },
+    periodShortcut: { false }, smartPunctuation: { false })
+  press(.plane(.numbers), controller)
+  strike(SmartPunctuation.quote, controller)
+  strike("-", controller)
+  strike("-", controller)
+  strike(".", controller)
+  strike(".", controller)
+  strike(".", controller)
+  // Last, because the apostrophe hands the keyboard back to the letters plane.
+  strike(SmartPunctuation.apostrophe, controller)
+  #expect(document.text == "\"--...'")
+}
+
+/// The switch is read per strike, so flipping it in Settings takes effect on the next key
+/// without the keyboard being presented again.
+@MainActor
+@Test func theSwitchIsReadAtEachStrike() {
+  final class Switch: @unchecked Sendable { var on = true }
+  let smart = Switch()
+  let document = FakeDocument()
+  let controller = KeyboardController(
+    width: 430, lexicon: EnglishLexicon.make(), document: document, autocorrection: { .standard },
+    periodShortcut: { false }, smartPunctuation: { smart.on })
+  press(.plane(.numbers), controller)
+  strike(SmartPunctuation.quote, controller)
+  smart.on = false
+  strike(SmartPunctuation.quote, controller)
+  #expect(document.text == "\u{201C}\"")
+}
+
+@MainActor
+@Test func twoHyphensBecomeAnEmDashAndAfterADigitAnEnDash() {
+  let (controller, document) = typing()
+  document.text = "a"
+  press(.plane(.numbers), controller)
+  strike("-", controller)
+  #expect(document.text == "a-")
+  strike("-", controller)
+  #expect(document.text == "a\u{2014}")
+  // The third is a hyphen: stock gives `a—-`.
+  strike("-", controller)
+  #expect(document.text == "a\u{2014}-")
+
+  let (again, range) = typing()
+  range.text = "1"
+  press(.plane(.numbers), again)
+  strike("-", again)
+  strike("-", again)
+  #expect(range.text == "1\u{2013}")
+}
+
+@MainActor
+@Test func threePeriodsBecomeAnEllipsisAndAFourthIsAPeriod() {
+  let (controller, document) = typing()
+  document.text = "a"
+  press(.plane(.numbers), controller)
+  strike(".", controller)
+  strike(".", controller)
+  #expect(document.text == "a..")
+  strike(".", controller)
+  #expect(document.text == "a\u{2026}")
+  strike(".", controller)
+  #expect(document.text == "a\u{2026}.")
+}
+
+/// **The run has to say what is in the field.** A delete after the replacement takes the
+/// dash out and leaves the letter, and the next hyphen is the first of a new pair and not
+/// the second of the old one.
+@MainActor
+@Test func aDeleteAfterADashTakesTheDashAndTheNextHyphenStartsOver() {
+  let (controller, document) = typing()
+  document.text = "a"
+  press(.plane(.numbers), controller)
+  strike("-", controller)
+  strike("-", controller)
+  #expect(document.text == "a\u{2014}")
+  press(.delete, controller)
+  #expect(document.text == "a")
+  strike("-", controller)
+  #expect(document.text == "a-")
+}
+
+/// A field that refuses smart dashes keeps its hyphens and periods, and still gets curly
+/// quotes: the two traits are the field's two answers.
+@MainActor
+@Test func aFieldThatRefusesSmartDashesKeepsHyphensAndPeriods() {
+  let (controller, document) = typing()
+  document.traits = DocumentTraits(smartDashes: false)
+  controller.documentDidChange()
+  press(.plane(.numbers), controller)
+  strike("-", controller)
+  strike("-", controller)
+  strike(".", controller)
+  strike(".", controller)
+  strike(".", controller)
+  strike(SmartPunctuation.quote, controller)
+  #expect(document.text == "--...\u{201D}")
+}
+
 /// Measured 2026-09-06: after the apostrophe stock comes back to the letters plane, and
 /// after the double quote, the period and a digit it stays where it is.
 @MainActor
@@ -794,7 +901,7 @@ private func typingWithPeriodShortcut(_ on: Bool) -> (KeyboardController, FakeDo
   let document = FakeDocument()
   let controller = KeyboardController(
     width: 430, lexicon: EnglishLexicon.make(), document: document, autocorrection: { .standard },
-    periodShortcut: { on })
+    periodShortcut: { on }, smartPunctuation: { true })
   return (controller, document)
 }
 

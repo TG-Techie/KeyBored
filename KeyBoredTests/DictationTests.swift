@@ -1308,7 +1308,7 @@ private final class CountingCatalogueEngine: DictationEngine, @unchecked Sendabl
   }
   func availability(of model: DictationModel) async -> DictationModelAvailability { .notDownloaded }
   func prepare(_ model: DictationModel, progress: @escaping @Sendable (Double) -> Void) async throws {}
-  func load(_ model: DictationModel) async throws {}
+  func load(_ model: DictationModel, part: @escaping @Sendable (String) -> Void) async throws {}
   func isLoaded(_ model: DictationModel) async -> Bool { false }
   func preferredFormat(for model: DictationModel) async -> AVAudioFormat? { nil }
   func makeSession(model: DictationModel, input: DictationInput) async throws
@@ -1368,7 +1368,7 @@ private final class ScriptedEngine: DictationEngine, @unchecked Sendable {
   // `.ready`, so a warm-up gets past the availability gate and actually attempts the load.
   func availability(of model: DictationModel) async -> DictationModelAvailability { .ready }
   func prepare(_ model: DictationModel, progress: @escaping @Sendable (Double) -> Void) async throws {}
-  func load(_ model: DictationModel) async throws {
+  func load(_ model: DictationModel, part: @escaping @Sendable (String) -> Void) async throws {
     switch loadBehaviour {
     case .succeed: return
     case .throwError: throw DictationEngineError.failed("the model is missing files.")

@@ -12,6 +12,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import UIKit
 import os
 
 /// The app's half of a dictation: opened by the keyboard's URL, it captures the
@@ -172,6 +173,22 @@ final class DictationRecorder {
   /// foreground, and a hold all land on the same one. A load is never given up, because nothing can
   /// end it; it is only no longer waited for (SPEC.md A.104).
   private var loads: [String: ModelLoad] = [:]
+
+  /// Every load since launch: when it began and in what app state, each part as it began, how it
+  /// ended, the app going to the background or coming back while one ran, and a wait given up on.
+  /// For Copy Diagnostics: a load that never returns names the part it stopped in, and whether the
+  /// app was put away under it (SPEC.md A.113).
+  let loadTrail = CallTrail(keeping: 30)
+
+  /// The app's state as UIKit has it, for a load's line in `loadTrail`.
+  private static var appStateLabel: String {
+    switch UIApplication.shared.applicationState {
+    case .active: "active"
+    case .inactive: "inactive"
+    case .background: "background"
+    @unknown default: "unknown"
+    }
+  }
 
   /// One load. A reference, so that whoever waits on it counts itself out of the load it waited on
   /// and not out of whichever one the model has now.
@@ -644,6 +661,7 @@ final class DictationRecorder {
   /// still inactive — the cold open from a hold — starts now, when `AVAudioSession` can actually
   /// be made active. A no-op when nothing is pending.
   func becameActive() {
+    if !loads.isEmpty { loadTrail.noted("app active, load running") }
     startPending()
     Task { await warmSelectedEngine() }
   }
@@ -697,26 +715,34 @@ final class DictationRecorder {
     } catch let cancelled as CancellationError {
       throw cancelled
     } catch {
+      if let timeout = error as? DictationTimeout {
+        loadTrail.noted("gave up waiting for \(model.id) after \(Int(timeout.seconds)) s")
+      }
       modelLoadFailure = Self.failureReason(error)
       throw error
     }
   }
 
   private func beginLoad(of model: DictationModel, on engine: any DictationEngine) -> ModelLoad {
+    let trail = loadTrail
+    let entry = trail.asked("load \(model.id), app \(Self.appStateLabel)")
     let load = ModelLoad { load in
       defer { self.loads[model.id] = nil }
       do {
         repeat {
-          try await engine.load(model)
+          try await engine.load(model) { trail.began($0, of: entry) }
           guard load.isUnwanted else {
             self.loadedModelID = model.id
             self.modelLoadFailure = nil
+            trail.returned(entry, note: "loaded")
             return
           }
           await engine.unload()
           // Asked for again while it was being let go of: load it again, in this same load.
         } while !load.isUnwanted
+        trail.returned(entry, note: "let go")
       } catch {
+        trail.returned(entry, note: "failed: \(error.localizedDescription)")
         // An engine that could not load what is on disk says it needs fetching again.
         self.availability[model] = await engine.availability(of: model)
         throw error
@@ -746,6 +772,7 @@ final class DictationRecorder {
   /// dictation, so it was a dead no-op that never released anything (SPEC.md A.91). The armed state
   /// is now what decides when the microphone and model are held, and this reads it.
   func disarmOnBackground() async {
+    if !loads.isEmpty { loadTrail.noted("app background, load running") }
     guard status == .idle, fileHolds == 0 else { return }
     if isArmed, keepsMicrophoneOn { return }
     guard isArmed || loadedModelID != nil || !loads.isEmpty else { return }
@@ -1414,8 +1441,11 @@ final class DictationRecorder {
       // The raw text of the last failure, which the Status card deliberately does not show (a
       // person sees a sentence, not an OSStatus); this is where it is kept for a bug report.
       "last failure detail: \(lastFailureDetail ?? "none")",
-      "live activity calls:",
-    ].joined(separator: "\n") + DictationLiveActivity.trail.lines.map { "\n  \($0)" }.joined()
+      "model loads:",
+    ].joined(separator: "\n") + loadTrail.lines.map { "\n  \($0)" }.joined()
+      + "\nlive activity calls:" + DictationLiveActivity.trail.lines(
+        within: DictationLiveActivity.reportWindow, maxCharacters: DictationLiveActivity.reportCharacters,
+      ).map { "\n  \($0)" }.joined()
   }
 }
 

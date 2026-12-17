@@ -33,7 +33,7 @@ struct WhisperPipelineTests {
     if await engine.availability(of: model) != .ready {
       try await engine.prepare(model) { _ in }
     }
-    try await engine.load(model)
+    try await engine.load(model) { _ in }
     #expect(await engine.isLoaded(model))
     print("WHISPERKIT LOADED OK on \(ProcessInfo.processInfo.operatingSystemVersionString)")
   }
@@ -50,7 +50,7 @@ struct WhisperPipelineTests {
     if await engine.availability(of: model) != .ready {
       try await engine.prepare(model) { _ in }
     }
-    try await engine.load(model)
+    try await engine.load(model) { _ in }
     let session = try await engine.makeSession(model: model, input: .microphone)
 
     var i = 0

@@ -151,14 +151,17 @@ public enum SharedSettings {
   /// Whether tracking parameters come off links as they are pasted. `LinkCleaner` is what
   /// they come off with, and it says which parameters and why the list is short.
   ///
-  /// **Off when never set, and there is no screen for it yet.** The feature is wanted as optional and customizable. Three questions decide what the control
-  /// says and are still open: which parameters count as tracking, whether this is on by default,
-  /// and what a person sees when a link was changed underneath them. Until they are answered, the
-  /// mechanism exists, nothing turns it on, and the default is the one that changes nothing
-  /// about what anybody pastes.
+  /// **On when never set.** The list is the conservative one, so a link it changes is one whose
+  /// only change is a parameter that says where a click came from, and a parameter missed costs
+  /// nothing anybody can see. The feature is optional: the switch in the app is the only thing
+  /// that writes the key, so a stored choice was made by somebody and is kept.
   public static var cleansLinksOnPaste: Bool {
-    store?.bool(forKey: Key.cleansLinksOnPaste) ?? false
+    cleansLinks(stored: store?.object(forKey: Key.cleansLinksOnPaste) as? Bool)
   }
+
+  /// What the stored choice, or the lack of one, comes to. Pure, so that a test can ask about the
+  /// lack of one without a container that some earlier run wrote to.
+  static func cleansLinks(stored: Bool?) -> Bool { stored ?? true }
 
   public static func setCleansLinksOnPaste(_ on: Bool) {
     store?.set(on, forKey: Key.cleansLinksOnPaste)

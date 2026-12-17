@@ -650,7 +650,9 @@ final class KeyboardView: UIView {
       }
     case .emojiSearch(let search):
       dropEmojiPanel()
-      let strip = emojiStrip ?? makeEmojiStrip()
+      let stripMetrics = EmojiPanelMetrics(metrics)
+      if emojiStrip?.metrics != stripMetrics { dropEmojiStrip() }
+      let strip = emojiStrip ?? makeEmojiStrip(stripMetrics)
       emojiStrip = strip
       strip.show(search)
     }
@@ -671,8 +673,8 @@ final class KeyboardView: UIView {
     return panel
   }
 
-  private func makeEmojiStrip() -> EmojiSearchStrip {
-    let strip = EmojiSearchStrip()
+  private func makeEmojiStrip(_ metrics: EmojiPanelMetrics) -> EmojiSearchStrip {
+    let strip = EmojiSearchStrip(metrics: metrics)
     strip.onTouchDown = { [weak self] in self?.feedback.keyWentDown() }
     strip.onEmoji = { [weak self] in self?.emojiController?.insertEmoji($0) }
     strip.onClose = { [weak self] in self?.emojiController?.openEmoji() }
@@ -700,13 +702,13 @@ final class KeyboardView: UIView {
   private func layOutEmoji(_ metrics: KeyboardMetrics) {
     emojiPanel?.frame = bounds
     emojiPanel?.searchWidth = emojiStripWidth
-    emojiStrip?.frame = CGRect(x: 0, y: 0, width: emojiStripWidth, height: metrics.barHeight)
+    emojiStrip?.frame = CGRect(x: 0, y: 0, width: emojiStripWidth, height: metrics.stripHeight)
     emojiStrip?.isHidden = emojiStripWidth == 0
   }
 
   /// The panel's or the search's own view for a point on it, or `nil` for one that is this view's.
   private func emojiHit(at point: CGPoint, with event: UIEvent?) -> UIView? {
-    if let geometry, point.y < geometry.metrics.barHeight, point.x >= emojiStripWidth { return nil }
+    if let geometry, point.y < geometry.metrics.stripHeight, point.x >= emojiStripWidth { return nil }
     for view in [emojiPanel, emojiStrip] as [UIView?] {
       guard let view, !view.isHidden, view.frame.contains(point) else { continue }
       return view.hitTest(convert(point, to: view), with: event) ?? view
@@ -2105,7 +2107,7 @@ final class KeyboardView: UIView {
   /// preview and the insertion are all downstream of the same answer.
   private func target(at point: CGPoint) -> Target? {
     guard let geometry else { return nil }
-    if point.y < geometry.metrics.barHeight {
+    if point.y < geometry.metrics.stripHeight {
       // The mic mark is the microphone's, whatever the strip carries. A dictation owns the rest of
       // the strip: its labelled controls act, and its summary is words, not a control.
       if dictation.canTurnOffMicrophone, point.x >= bounds.width - Self.micMarkHitWidth {

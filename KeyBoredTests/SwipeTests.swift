@@ -32,7 +32,7 @@ private func swiping(_ traits: DocumentTraits = .unspecified) -> (KeyboardContro
   field.traits = traits
   let controller = KeyboardController(
     width: 402, lexicon: EnglishLexicon.make(), document: field, autocorrection: { .standard },
-    periodShortcut: { false })
+    periodShortcut: { false }, smartPunctuation: { true })
   return (controller, field)
 }
 

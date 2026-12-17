@@ -29,4 +29,18 @@ while kill -0 $xb 2>/dev/null; do
   sleep 2
 done
 wait $xb
-echo "xcodebuild exit $?"
+code=$?
+echo "xcodebuild exit $code"
+
+# Every install of the test host compiles the speech models again, into a new 1.1 GB entry
+# in its Core ML cache, and nothing ever reads the old entries (SPEC A.113). The
+# next install compiles afresh whatever is left, so the run clears the cache it filled.
+# Only for a destination named by `id=`: a name can match a device another session holds.
+for (( i = 1; i < $#; i++ )); do
+  [[ ${@[i]} == -destination && ${@[i+1]} == *id=* ]] || continue
+  dev=${${@[i+1]}##*id=}; dev=${dev%%,*}
+  data=$(xcrun simctl get_app_container $dev com.tg-techie.app.keybored data 2>/dev/null) || break
+  cache=$data/Library/Caches/com.tg-techie.app.keybored/com.apple.e5rt.e5bundlecache
+  [[ -d $cache ]] && echo "cleared model cache: $(du -sh $cache | cut -f1)" && rm -rf $cache
+done
+exit $code

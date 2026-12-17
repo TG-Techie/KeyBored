@@ -37,6 +37,7 @@ extension DocumentTraits {
       returnKey: Self.returnKey(field.returnKeyType),
       isSecure: field.isSecureTextEntry ?? false,
       smartQuotes: Self.smartQuotes(field.smartQuotesType),
+      smartDashes: Self.smartDashes(field.smartDashesType),
       enablesReturnKeyAutomatically: field.enablesReturnKeyAutomatically ?? false,
       bottomRow: Self.bottomRow(field.keyboardType),
     )
@@ -65,6 +66,15 @@ extension DocumentTraits {
   /// `.no` is the only refusal; `.default` leaves it to the keyboard and `.yes` asks for
   /// it, and both of those mean the same thing here. SPEC.md Appendix A.10.
   static func smartQuotes(_ type: UITextSmartQuotesType?) -> Bool {
+    switch type {
+    case .no?: return false
+    case .yes?, .default?, nil: return true
+    @unknown default: return true
+    }
+  }
+
+  /// The same single refusal as `smartQuotes`, for `smartDashesType`.
+  static func smartDashes(_ type: UITextSmartDashesType?) -> Bool {
     switch type {
     case .no?: return false
     case .yes?, .default?, nil: return true

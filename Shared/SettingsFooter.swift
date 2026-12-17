@@ -50,6 +50,10 @@ enum SettingsFooter {
       + "most and today."
   }
 
+  static var cleanLinks: String {
+    "Removes tracking parameters, such as utm_source and fbclid, from pasted links."
+  }
+
   static var pasteButton: String {
     "Off never reads the clipboard; On checks for text to paste; preview reads it to show, "
       + "so iOS asks."
@@ -246,6 +250,7 @@ enum SettingsFooter {
       ("swipeTyping", swipeTyping),
       ("emojiHistory", emojiHistory),
       ("pasteButton", pasteButton),
+      ("cleanLinks", cleanLinks),
       ("words", words),
       ("corrections", corrections),
       ("tryItCursor", tryItCursor),

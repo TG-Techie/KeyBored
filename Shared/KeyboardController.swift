@@ -74,6 +74,15 @@ public struct DocumentTraits: Sendable, Equatable {
   /// decided and what was measured; this is only the field's veto.
   public var smartQuotes: Bool
 
+  /// Whether `--` and `...` may be replaced by a dash and an ellipsis.
+  ///
+  /// `UITextInputTraits.smartDashesType` is the field's half of it, with the same three
+  /// values and the same single refusal as `smartQuotes`; Settings' switch is the other half
+  /// and is read where the key is struck. The ellipsis follows it, because both replace text
+  /// already in front of the cursor; whether stock ties the ellipsis to this trait was not
+  /// measured, since no field asking for `.no` has been found to try. SPEC.md Appendix A.114.
+  public var smartDashes: Bool
+
   /// The field asked for its return key to be disabled while there is nothing to submit,
   /// which is `UITextInputTraits.enablesReturnKeyAutomatically`.
   ///
@@ -95,6 +104,7 @@ public struct DocumentTraits: Sendable, Equatable {
     returnKey: ReturnKey = .newline,
     isSecure: Bool = false,
     smartQuotes: Bool = true,
+    smartDashes: Bool = true,
     enablesReturnKeyAutomatically: Bool = false,
     bottomRow: BottomRow = .standard,
   ) {
@@ -102,6 +112,7 @@ public struct DocumentTraits: Sendable, Equatable {
     self.returnKey = returnKey
     self.isSecure = isSecure
     self.smartQuotes = smartQuotes
+    self.smartDashes = smartDashes
     self.enablesReturnKeyAutomatically = enablesReturnKeyAutomatically
     self.bottomRow = bottomRow
   }
@@ -414,6 +425,12 @@ public final class KeyboardController {
   /// whatever the simulator's preferences say. `PeriodShortcut` and SPEC.md A.96.
   public var periodShortcut: @Sendable () -> Bool = { PeriodShortcut.isEnabled }
 
+  /// Whether Settings' Smart Punctuation is on, read at each quote, hyphen and period struck.
+  /// Injected for the same reason `periodShortcut` is. The field's own refusal is
+  /// `DocumentTraits.smartQuotes` and `smartDashes`, and both have to allow it.
+  /// `SmartPunctuation` and SPEC.md A.114.
+  public var smartPunctuation: @Sendable () -> Bool = { SmartPunctuation.isEnabled }
+
   /// When the last insertion went in, if it was a space; `nil` once anything else has gone in.
   ///
   /// **The funnel clears it and the space path sets it**, so "the previous insertion was a
@@ -564,14 +581,20 @@ public final class KeyboardController {
   /// What is on screen where the keys are.
   public private(set) var face: KeyboardFace = .keys
 
+  /// What the strip above the keys is for: the bar, or the field and results of the emoji search
+  /// these keys type into.
+  private let strip: KeyboardMetrics.Strip
+
   public init(
     width: CGFloat,
     lexicon: Lexicon,
     document: TextDocument?,
+    strip: KeyboardMetrics.Strip = .bar,
     skips: any VerbatimSkipStore = SharedVerbatimSkipStore(),
     emojiMemory: EmojiMemory? = nil,
     autocorrection: @escaping @Sendable () -> Autocorrection = { SharedSettings.autocorrection },
     periodShortcut: @escaping @Sendable () -> Bool = { PeriodShortcut.isEnabled },
+    smartPunctuation: @escaping @Sendable () -> Bool = { SmartPunctuation.isEnabled },
   ) {
     self.baseLexicon = lexicon
     self.lexicon = lexicon
@@ -580,7 +603,9 @@ public final class KeyboardController {
     self.emojiMemory = emojiMemory ?? EmojiMemory(storage: MemoryEmojiUseStorage())
     self.autocorrection = autocorrection
     self.periodShortcut = periodShortcut
-    self.geometry = KeyboardGeometry(width: width, plane: .letters)
+    self.smartPunctuation = smartPunctuation
+    self.strip = strip
+    self.geometry = KeyboardGeometry(width: width, plane: .letters, strip: strip)
     self.predictor = Predictor(
       matcher: ConstellationMatcher(geometry: geometry, lexicon: lexicon),
       replacements: .none, autocorrection: autocorrection)
@@ -622,7 +647,7 @@ public final class KeyboardController {
   private func rebuildGeometry(width: CGFloat? = nil, posture: Posture? = nil) {
     geometry = KeyboardGeometry(
       width: width ?? geometry.width, plane: plane, inputModeKey: inputModeKey,
-      bottomRow: traits.bottomRow, posture: posture ?? geometry.metrics.posture)
+      bottomRow: traits.bottomRow, posture: posture ?? geometry.metrics.posture, strip: strip)
     rebuildPredictor()
   }
 
@@ -716,10 +741,11 @@ public final class KeyboardController {
       // constellation is defined over the letters and the space bar — and `Predictor`
       // corrects the stretches of taps around it and leaves it alone. SPEC.md A.74.
       //
-      // What goes in is the character as struck, except for the two quote keys, which
-      // stock resolves against the character in front of the cursor — see
-      // `SmartPunctuation` — and it is the resolved character that the run records,
-      // because the run has to say what is actually in the field.
+      // What goes in is the character as struck, except for the two quote keys, the hyphen
+      // and the period, which stock resolves against the text in front of the cursor and
+      // Settings' Smart Punctuation switch — see `SmartPunctuation` — and it is the
+      // resolved text that the run records, because the run has to say what is actually in
+      // the field.
       //
       // The word in front of it is over and gets its correction here, where a person sees
       // it happen — unless this is a character that sits inside a word, which is the
@@ -730,17 +756,27 @@ public final class KeyboardController {
       takeBackSuggestionSpace(before: letter)
       // Read after the correction, not before: it can change the character the quote is
       // resolving against.
-      let previous = document?.textBeforeInput?.last
-      let struck =
-        traits.smartQuotes
-        ? SmartPunctuation.text(for: letter, after: previous)
-        : SmartPunctuation.plain(for: letter)
+      let before = document?.textBeforeInput
+      let systemOn = smartPunctuation()
+      // A live selection is deleted by a delete, so a replacement cannot take the characters
+      // in front of the cursor out from under it; a hyphen struck over one is a hyphen.
+      let mayReplace: Bool
+      if case .selection = input { mayReplace = false } else { mayReplace = true }
+      let struck = SmartPunctuation.strike(
+        letter, after: before,
+        quotes: systemOn && traits.smartQuotes,
+        dashes: systemOn && traits.smartDashes && mayReplace)
+      // The characters a dash or an ellipsis replaces leave the field and the run together,
+      // so the run goes on saying what is actually in the field.
+      for _ in 0..<struck.erases { word.removeLast() }
+      erase(struck.erases)
+      let previous = before?.dropLast(struck.erases).last
       let anchored =
         word.isEmpty ? !WordInProgress.continuesAWord(previous) : word.isAnchored
-      for character in struck {
+      for character in struck.text {
         word.append(struck: character, anchored: anchored)
       }
-      insert(struck, from: .keys)
+      insert(struck.text, from: .keys)
       // And the apostrophe, alone among them, hands the keyboard back to the letters
       // plane, because the tap after an apostrophe is nearly always a letter.
       if SmartPunctuation.returnsToLetters(after: letter) {
@@ -900,10 +936,15 @@ public final class KeyboardController {
     insertEmoji(text)
   }
 
-  /// How much taller than the keys the keyboard is.
+  /// How much taller than the keys the keyboard is: the panel's height over them, or what a
+  /// search's strip has over the bar, which is the same, so the keyboard does not change height
+  /// between the panel and its search.
   public var heightOverTheKeys: CGFloat {
-    guard case .emoji = face else { return 0 }
-    return EmojiPanelMetrics(geometry.metrics).heightOverTheKeys
+    switch face {
+    case .keys: return 0
+    case .emoji: return EmojiPanelMetrics(geometry.metrics).heightOverTheKeys
+    case .emojiSearch(let search): return search.keys.geometry.metrics.stripOverTheBar
+    }
   }
 
   /// The keyboard whose keys are on screen: a search's while one is being typed.

@@ -71,7 +71,7 @@ struct LiveActivityStepTests {
 struct LiveActivityTrailTests {
   /// A call that never returns is what would hold every later one, so it must read as such.
   @Test func aCallThatNeverReturnedSaysSo() {
-    var trail = DictationLiveActivity.Trail()
+    let trail = CallTrail(keeping: 12)
     let start = Date(timeIntervalSinceReferenceDate: 0)
     let first = trail.asked("update", at: start)
     trail.returned(first, at: start.addingTimeInterval(1))
@@ -84,7 +84,7 @@ struct LiveActivityTrailTests {
   /// It keeps the last twelve, and a call that returns after older ones have gone still lands on its
   /// own line.
   @Test func keepsTheLastTwelveAndStillMatchesReturns() {
-    var trail = DictationLiveActivity.Trail()
+    let trail = CallTrail(keeping: 12)
     let indices = (0..<15).map { trail.asked("refresh \($0)") }
     trail.returned(indices[14])
     trail.returned(indices[0])

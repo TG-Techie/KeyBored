@@ -33,13 +33,35 @@ public struct EmojiPanelMetrics: Equatable, Sendable {
   public let abcCenterX: CGFloat
   public let deleteCenterX: CGFloat
 
+  /// A search, which has the keys under it and a strip of `KeyboardMetrics.Strip.emojiSearch`'s
+  /// height over them. In portrait the field is where the panel's pill was and its results are a
+  /// row between the field and the keys, as stock's are; in landscape, which stock was not
+  /// measured in and which has no height to spare, they share the bar, the field first.
+  public let searchFieldFrame: CGRect
+  public let searchResultsFrame: CGRect
+  public let searchResultPitch: CGFloat
+  /// From the results' left edge to the first one's center.
+  public let searchResultLeadingInset: CGFloat
+  public let searchResultPointSize: CGFloat
+
+  /// How much taller than the keys the panel is, and a search with it.
+  public static func heightOverTheKeys(_ posture: Posture) -> CGFloat {
+    switch posture {
+    case .portrait: return 52
+    case .landscape: return 0
+    }
+  }
+
+  /// Built from the keys under the panel, with whichever strip they have: nothing here reads the
+  /// strip, only the bar.
   public init(_ keys: KeyboardMetrics) {
     let bottomRowCenter = keys.barHeight + 3 * keys.rowPitch + keys.rowHeight / 2
     let width = keys.width
     let scale = width / 440
+    heightOverTheKeys = Self.heightOverTheKeys(keys.posture)
+    let strip = keys.barHeight + heightOverTheKeys
     switch keys.posture {
     case .portrait:
-      heightOverTheKeys = 52
       // Stock's pill is 40 points tall from 9 below the top of iOS's backdrop. The band iOS keeps
       // above an extension's view is more than that 9, so the pill starts where the view does, and
       // everything under it is where stock's is.
@@ -50,8 +72,23 @@ public struct EmojiPanelMetrics: Equatable, Sendable {
       tabRowCenterY = heightOverTheKeys + bottomRowCenter + 4.8
       rows = 5
       rowPitch = (tabRowCenterY - 44.7 - firstRowCenterY) / 4
+      // Stock's search, measured 2026-11-29 at 440 points (SPEC.md A.107): the results are 53
+      // points apart, the first centered 29 in, each about 37 points of ink.
+      searchFieldFrame = searchFrame
+      searchResultsFrame = CGRect(
+        x: 0, y: searchFrame.maxY, width: width, height: strip - searchFrame.maxY)
+      searchResultPitch = 53 * scale
+      searchResultLeadingInset = 29 * scale
+      searchResultPointSize = 38 * scale
     case .landscape:
-      heightOverTheKeys = 0
+      let fieldHeight = min(36, strip - 2)
+      searchFieldFrame = CGRect(
+        x: 6, y: (strip - fieldHeight) / 2, width: width * 0.38, height: fieldHeight)
+      let resultsLeft = searchFieldFrame.maxX + 6
+      searchResultsFrame = CGRect(x: resultsLeft, y: 0, width: width - resultsLeft, height: strip)
+      searchResultPitch = 42
+      searchResultLeadingInset = 21
+      searchResultPointSize = 27
       searchFrame = CGRect(x: 9, y: 7, width: width - 18, height: keys.barHeight - 14)
       titleCenterY = keys.barHeight + 7
       tabRowCenterY = bottomRowCenter
@@ -61,7 +98,7 @@ public struct EmojiPanelMetrics: Equatable, Sendable {
       rowPitch = room / CGFloat(rows)
       firstRowCenterY = top + rowPitch / 2
     }
-    height = keys.totalHeight + heightOverTheKeys
+    height = keys.totalHeight - keys.stripHeight + strip
     columnPitch = keys.posture == .portrait ? 41.9 * scale : 41.9
     leadingInset = keys.posture == .portrait ? 28 * scale : 28
     sectionGap = 21.4

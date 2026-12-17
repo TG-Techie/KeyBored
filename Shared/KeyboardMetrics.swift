@@ -54,8 +54,26 @@ public struct KeyboardMetrics: Equatable, Sendable {
   public let width: CGFloat
   public let posture: Posture
 
-  /// The strip at the top of the input view where the three bubbles and the paste offer sit.
+  /// What the strip above the first row is for, which decides how tall it is.
+  public enum Strip: Sendable, Equatable {
+    /// The three bubbles, the paste offer and a dictation.
+    case bar
+    /// An emoji search's field over its results, as tall as the bar and the emoji panel's height
+    /// over the keys together, so that the field is where the panel's pill was and the keys are
+    /// where stock's are while it searches. SPEC.md A.107.
+    case emojiSearch
+  }
+
+  public let strip: Strip
+
+  /// The bar at the top of the input view where the three bubbles and the paste offer sit.
   public let barHeight: CGFloat
+
+  /// What the strip has over the bar: nothing, or the emoji panel's height over the keys.
+  public let stripOverTheBar: CGFloat
+
+  /// Everything above the first row: the bar, or a search's taller strip.
+  public var stripHeight: CGFloat { barHeight + stripOverTheBar }
   public let rowHeight: CGFloat
   public let rowGap: CGFloat
 
@@ -92,9 +110,13 @@ public struct KeyboardMetrics: Equatable, Sendable {
   private let letterScale: CGFloat
   private let titleScale: CGFloat
 
-  public init(width: CGFloat, posture: Posture = .portrait, release: StockRelease = .running) {
+  public init(
+    width: CGFloat, posture: Posture = .portrait, release: StockRelease = .running,
+    strip: Strip = .bar,
+  ) {
     self.width = width
     self.posture = posture
+    self.strip = strip
     switch posture {
     case .portrait:
       barHeight = StockMetrics.suggestionBarHeight
@@ -127,6 +149,10 @@ public struct KeyboardMetrics: Equatable, Sendable {
       titleScale = L.titleScale
     }
 
+    switch strip {
+    case .bar: stripOverTheBar = 0
+    case .emojiSearch: stripOverTheBar = EmojiPanelMetrics.heightOverTheKeys(posture)
+    }
     keyWidth = (width - 2 * sideMargin - 9 * columnGap) / 10
     switch posture {
     case .portrait:
@@ -150,8 +176,8 @@ public struct KeyboardMetrics: Equatable, Sendable {
     }
   }
 
-  /// The whole plate, from the top of the bar to the bottom of the padding under the last row.
-  public var totalHeight: CGFloat { barHeight + 4 * rowHeight + 3 * rowGap + bottomPadding }
+  /// The whole plate, from the top of the strip to the bottom of the padding under the last row.
+  public var totalHeight: CGFloat { stripHeight + 4 * rowHeight + 3 * rowGap + bottomPadding }
 
   /// The height to ask iOS for: the plate, less whatever of it iOS keeps for itself.
   public var declaredHeight: CGFloat { totalHeight - systemBottomInset }

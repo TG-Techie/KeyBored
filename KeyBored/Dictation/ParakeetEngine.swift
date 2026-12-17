@@ -86,11 +86,11 @@ final class ParakeetEngine: DictationEngine, @unchecked Sendable {
     log.notice("parakeet model ready")
   }
 
-  func load(_ model: DictationModel) async throws {
+  func load(_ model: DictationModel, part: @escaping @Sendable (String) -> Void) async throws {
     guard AsrModels.modelsExist(at: cacheDirectory) else {
       throw DictationEngineError.modelNotReady(model.displayName)
     }
-    try await loader.load()
+    try await loader.load(part: part)
   }
 
   func isLoaded(_ model: DictationModel) async -> Bool {
@@ -240,11 +240,17 @@ private actor ParakeetLoader {
     return (asr, layers)
   }
 
-  func load() async throws {
+  /// `part` is told each model file as CoreML begins it, then the decoder's own setup: FluidAudio
+  /// reports `.compiling(modelName:)` before each `MLModel(contentsOf:)` and an empty name once that
+  /// file is in, and the files load one after another (`ModelHub.loadModelsOnce`).
+  func load(part: @escaping @Sendable (String) -> Void) async throws {
     if asr != nil { return }
     do {
       // Load from the cache `availability` already confirmed. The library is offline.
-      let models = try await AsrModels.loadFromCache(version: .v3)
+      let models = try await AsrModels.loadFromCache(version: .v3) { progress in
+        if case .compiling(let name) = progress.phase, !name.isEmpty { part(name) }
+      }
+      part("decoder setup")
       let manager = AsrManager()
       try await manager.loadModels(models)
       layers = await manager.decoderLayerCount

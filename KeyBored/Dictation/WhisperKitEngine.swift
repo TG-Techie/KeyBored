@@ -160,7 +160,7 @@ final class WhisperKitEngine: DictationEngine, @unchecked Sendable {
     log.notice("whisperkit model ready \(model.id, privacy: .public)")
   }
 
-  func load(_ model: DictationModel) async throws {
+  func load(_ model: DictationModel, part: @escaping @Sendable (String) -> Void) async throws {
     guard isPresent(model.id) else { throw DictationEngineError.modelNotReady(model.displayName) }
     try await loader.load(id: model.id, folder: variantFolder(model.id))
   }

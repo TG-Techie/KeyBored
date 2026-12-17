@@ -58,8 +58,8 @@ final class FileTranscriber {
   /// The estimate of how long is left of the stage the run is in, once there is enough of it to
   /// make one.
   private(set) var remaining: TimeInterval?
-  /// Copy was just pressed, and its button says so for a moment.
-  private(set) var justCopied = false
+  /// The Copy button's state: it says "Copied" for a moment after the text is on the clipboard.
+  let copyButton = CopyConfirmation()
   /// The result screen is up. It is up for the whole of a transcription and its result.
   var isPresented = false
   /// The file picker is up.
@@ -280,12 +280,7 @@ final class FileTranscriber {
   /// Puts the finished text on the clipboard, and says so on the button for a moment.
   func copy() {
     guard let text = transcript else { return }
-    UIPasteboard.general.string = text
-    justCopied = true
-    Task { [weak self] in
-      try? await Task.sleep(for: .seconds(2))
-      self?.justCopied = false
-    }
+    copyButton.copy(text)
   }
 
   // MARK: - What the screen shows
@@ -356,9 +351,6 @@ final class FileTranscriber {
   /// and the screen shows as a stage of its own; an engine that does not count it shows "Finishing…"
   /// with no bar, since a full bar saying a minute is left would be wrong for as long as it takes.
   var isFinishing: Bool { isTranscribing && (fraction ?? 0) >= 1 }
-
-  var copyTitle: String { justCopied ? "Copied" : "Copy" }
-  var copyImage: String { justCopied ? "checkmark" : "doc.on.doc" }
 
   /// What the text section says when there is no text to show.
   var emptyLine: String? {

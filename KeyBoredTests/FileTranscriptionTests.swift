@@ -301,7 +301,7 @@ private final class FileEngine: DictationEngine, @unchecked Sendable {
     ready ? .ready : .notDownloaded
   }
   func prepare(_ model: DictationModel, progress: @escaping @Sendable (Double) -> Void) async throws {}
-  func load(_ model: DictationModel) async throws {}
+  func load(_ model: DictationModel, part: @escaping @Sendable (String) -> Void) async throws {}
   func isLoaded(_ model: DictationModel) async -> Bool { true }
   func preferredFormat(for model: DictationModel) async -> AVAudioFormat? { sixteenKMono }
   func makeSession(model: DictationModel, input: DictationInput) async throws

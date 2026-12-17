@@ -1680,7 +1680,8 @@ match with stock. Whether stock also changes the cap is unknown.
 
 **Also not chased:** smart dashes (`--` to an em dash) and smart insert/delete, which are
 the other two halves of the same iOS setting. Neither was measured and neither is
-implemented.
+implemented. *Dashes, the ellipsis and the system switch were measured and built on
+2026-12-17: A.114. Smart insert/delete still is not.*
 
 ### A.11 — stock's plate is not a colour, and that is why two captures disagreed
 
@@ -9413,6 +9414,33 @@ Unicode character names and the subgroup. A flag is not found by the letters it 
 
 **Not offered:** an emoji newer than 16.0 that the phone does not draw as one picture.
 
+**The search keeps the panel's height.** Stock's search, measured 2026-11-29 on the same simulator in
+Messages, dark: the backdrop stays as tall as the panel's; the field is full width, 40pt from 9pt below its top;
+under it a row of results 53pt apart, the first centered 29pt in, about 37pt of ink, centered 76pt below the
+backdrop's top; the q row starts 104pt below it. So the search's keys have `KeyboardMetrics.Strip.emojiSearch` over
+them, the bar plus the panel's 52pt, and `EmojiPanelMetrics` puts the field where the panel's pill is and the results
+between it and the keys. Ours, read off the same screen: field 37pt tall from the view's top, results centered 61.8pt
+into the view (79pt below the backdrop's top), q row at the same 104pt. Landscape was not measured and keeps the
+field and its results side by side in the bar.
+
+**No edge effects.** On a phone, 0.0.106 drew the section titles blurred, and only the titles. They are the top 20pt
+of the grid, where iOS 26's scroll edge effect softens what scrolls under a bar. The grid and the search's results
+hide all four edge effects. The simulator never showed the blur, so this is the inferred cause, not a reproduced one.
+
+**Before a letter is typed** the search's row is the panel's Frequently Used, from one function
+(`EmojiBoard.frequentlyUsed`), so it is never empty: learned emoji first, then the fixed starter list. 0.0.107 offered
+learned emoji only, and a phone that had learned none showed an empty row. With the history off nothing is learned and
+the row is the starter list.
+
+**The band iOS draws above the view went missing once, on a phone.** 0.0.107's search in Messages, dark,
+2026-11-30, 1290px wide: the backdrop's top was at the view's top, so the field's corners crossed the backdrop's. The
+view itself sat exactly where 0.0.106 put its panel the day before (pill and field both 1142-1145px above the screen's
+bottom, the a row 717px above it in both builds), and on that day the backdrop began 51px (17pt) higher. So iOS dropped
+its band; the view did not move. Not reproduced: on the iPhone 17 Pro Max simulator, iOS 26.5, in Messages, the band was
+there with text in the field, with the field empty, with the Subject field shown and with either field focused. From
+inside the extension the band cannot be seen: the extension's window is exactly the view's size (0, 0, 440, 306.67 for
+the panel), and every view up the chain has zero safe-area insets. Nothing was changed for it.
+
 ### A.108 — the Dictation screen's actions
 
 **What was asked.** The Dictation screen was missing actions.
@@ -9748,3 +9776,108 @@ hides its sections behind it. The guidance under Status now names neither keyboa
 reads "Hold the return key, or tap Start Dictation on the voice keyboard."; Dictating reads "Speak now. Go
 back to where you were typing to see the words."; Failed reads "Start a dictation from the keyboard to try
 again." Measured after, with the switch off: a voice-keyboard dictation read Status: Dictating.
+
+### A.113 — where a model load stopped, in Copy Diagnostics
+
+**The report.** On 2026-11-28 a tester reported dictation still regularly stuck, with the screen showing Status
+"Starting", Model "Loading" with a spinner, Microphone "Off", Engine and Selected Model Parakeet. Which
+build it was is not on the screen.
+
+**What could not be found from here.** A.104 bounded every wait on a load and left the load itself
+running, since `MLModel(contentsOf:)` cannot be ended. Why a load stalls on a phone is still not known,
+and the simulator cannot show it: on the iPhone 17 Pro Max simulator (iOS 26.5) Parakeet loaded in about
+4 s with CoreML's compiled cache present and in about 4 s with it moved away (2026-11-28 21:57 and 21:58,
+read from the `MMapped` lines in the app's log), so the simulator pays nothing like the Neural Engine
+compile a phone does. No phone was available to measure on. The Copy Diagnostics text from an affected phone
+has not arrived, and as it stood it would not have answered the question: it said nothing about loads.
+
+**What is now true.** Copy Diagnostics carries a "model loads" section, `DictationRecorder.loadTrail`:
+
+- each load, with the app's state when it began, and how it ended (loaded, let go, or failed and why),
+  or "not returned";
+- each part of the load as it began, one after another, so the part that never returned is the one it
+  is stuck in. Parakeet names its four model files, from FluidAudio's `.compiling(modelName:)` progress,
+  and then "decoder setup". Whisper names none: its load is one `WhisperKit` call;
+- the app going to the background or coming back while a load runs;
+- each wait that gave up at its limit.
+
+Measured on the real Parakeet model, simulator as above, 2026-11-28 22:12: Preprocessor under 1 s,
+Encoder 5 s, Decoder 1 s, Joint and decoder setup under 1 s (`ParakeetPipelineTests`, which asserts the
+four files and their order). The Live Activity's trail is the same type, `CallTrail`.
+
+**Not changed.** Nothing about how a load runs or how long anything waits.
+
+**Every install compiles every model again, and where the model is kept does not change that.**
+Measured 2026-11-30, simulator as above. `simctl install` of an identical app gives it a new data
+container path each time, and the next load adds a new compiled entry per model file to
+`Library/Caches/com.tg-techie.app.keybored/com.apple.e5rt.e5bundlecache`: four for Parakeet (the
+encoder's is 1.1 GB) and three for Whisper. Within one install, loading the same model a second time
+reused its entries (0.10 s against 3.9 s); loading a copy of it from another folder made new ones.
+That pointed at the model's path, which lives in the data container and so moves on every install.
+So the models were moved to the app group's container, whose path stayed the same across every
+reinstall, and the pipeline suites were run four times from there. Every install still added
+Parakeet's four entries, including the two runs whose test host never connected, because the app loads
+Parakeet at launch. The entries' `intel.e5` files carry the absolute path of the cache directory, which
+is itself in the moving data container. Core ML documents no way to choose that directory. So no
+change to where the models are kept prevents the recompile, and the change was not kept. Whether a phone
+moves the data container on a TestFlight update, and how long its Neural Engine compile takes, were not
+measured. Nothing on the simulator says that this compile is what holds a phone on "Loading".
+
+### A.114 — Smart Punctuation: the system switch, the quote table, dashes and the ellipsis
+
+**The report.** 2026-12-17: the quote keys and smart punctuation do not match the system's state, and are
+not right when smart punctuation is on. No build, device or app was named.
+
+**What was wrong, from reading the code before measuring.** The keyboard never read Settings' Smart
+Punctuation switch, so with it off the quote keys still went in curly. It implemented the quotes alone: `--`
+and `...` were never replaced (A.10 listed them as "not chased"). And its rule for opening a quote
+(after nothing, whitespace or an opening bracket) was a subset of stock's.
+
+**The switch.** Flipping Settings, General, Keyboard, Smart Punctuation off on the iPhone 17 Pro Max
+simulator (iOS 26.5, 2026-12-17) wrote `SmartQuotesEnabled = 0` and `SmartDashesEnabled = 0` into
+`com.apple.keyboard.preferences`, read with `xcrun simctl spawn <device> defaults read`; back on wrote 1 and
+1. Before the first flip the domain did not exist. Stock follows `SmartQuotesEnabled` alone, after the host
+was relaunched: with it 0 and `SmartDashesEnabled` 1, quotes, `--` and `...` all went in as typed; with it
+1 and `SmartDashesEnabled` 0, all three were still converted. With the key deleted, stock converts. So
+`SystemKeyboardPreferences.smartPunctuationEnabled` reads `SmartQuotesEnabled`, absent means on, and one
+switch covers quotes, dashes and the ellipsis. Not measured: a field whose `smartQuotesType` or
+`smartDashesType` is `.yes` while the switch is off. The keyboard treats the system switch as the
+authority, and the field can only refuse.
+
+**How stock was read.** Typing in Messages with Smart Punctuation on, through the Mac's keyboard into the
+simulator (the same text system, which was checked against the soft keyboard on `1--2` before relying on
+it), then Select All and Copy, and the pasteboard read with `xcrun simctl pbpaste` and decoded to
+codepoints. Typing faster than about 0.1 s a character let later characters through unconverted, and some
+runs returned the previous run's text; every row below was read with a token unique to the run in it, and
+a row that did not carry its token was discarded and typed again.
+
+**The quote table.** Each row typed `x`, the character, a quote key, a letter. Both keys opened after
+whitespace and after `( [ { < = @ - / – —`. Both closed after `) ] } > + * & # $ % ^ _ \ | ~ `` ` `` , . ! ? : ;`,
+after `’ ” … « » •`, after a letter and after a digit. The nesting pair is the one rule with a shape:
+a quote closes after its own opening quote and opens after the other kind's (`“"` is `“”`, `“'` is `“‘`,
+`‘'` is `‘’`, `‘"` is `‘“`). `<`, `=` and `@` open while `>`, `+` and `#` close and nothing says why, so
+`SmartPunctuation.openers` is a list. `'tis` and `'90s` open (`‘tis`), and `'n'` is `‘n’`; stock has no
+exception for them.
+
+**Dashes and the ellipsis.** Converted at the character that completes them: `a--` is `a—` (U+2014)
+immediately, `1--` is `1–` (U+2013), `1 --` is `1 —`, and a third hyphen after the dash stays a hyphen
+(`a---` is `a—-`). `a...` is `a…` immediately and a fourth period stays a period (`a....` is `a….`);
+`. ..`, `.. .` and `1.5` are untouched. Not measured: a `--` at the very start of a field (the run
+that tried it returned stale text), what a delete does to a converted dash in stock, and whether the
+ellipsis follows `smartDashesType` or `smartQuotesType` in a field that refuses one.
+
+**What was built.** `SmartPunctuation.strike(_:after:quotes:dashes:)` is the one place that turns the four
+keys into text, and says how many characters in front of the cursor it replaces. `KeyboardController`
+reads Settings' switch at each strike (`smartPunctuation`), combines it with the field's two refusals
+(`DocumentTraits.smartQuotes` and the new `smartDashes`), takes the replaced characters out of the field
+and the run together, and records what went in. `DictationTranscript.separator` reads the same table.
+`SmartPunctuationTests` holds the rows above and `KeyboardControllerTests` the behaviour.
+
+**Verified on BoreKey in a host.** BoreKey 0.0.109 (Debug, built from the working tree), in Messages on the
+iPhone 17 Pro Max simulator, light appearance, space bar mark read first, typed by tapping its keys. Smart
+Punctuation on: `a--` gave `A—`; `1--2` gave `1–2` (U+2013); `...` gave `…`; `"5"` gave `“5”`; `'5'`
+gave `‘5’`, each read off the pasteboard as codepoints. With `SmartQuotesEnabled` and `SmartDashesEnabled`
+written 0, without presenting the keyboard again: `"--...'` came back as ASCII, all seven characters.
+**Not measured:** dark appearance, a physical device, the keyboard in any host but Messages, and a field
+that sets `smartQuotesType` or `smartDashesType`. `RELEASING.md` requires both appearances on a device
+before an upload.

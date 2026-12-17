@@ -80,7 +80,7 @@ struct FileTranscriptionScreen: View {
         }
         if let text = files.transcript {
           ToolbarItemGroup(placement: .bottomBar) {
-            Button(files.copyTitle, systemImage: files.copyImage) { files.copy() }
+            Button(files.copyButton.title, systemImage: files.copyButton.symbol) { files.copy() }
               .labelStyle(.titleAndIcon)
               .contentTransition(.symbolEffect(.replace))
             Spacer()
@@ -89,7 +89,7 @@ struct FileTranscriptionScreen: View {
           }
         }
       }
-      .sensoryFeedback(.success, trigger: files.justCopied) { _, copied in copied }
+      .sensoryFeedback(.success, trigger: files.copyButton.justCopied) { _, copied in copied }
     }
     // A swipe down is Done once there is a result, and is held back while it works, where the only
     // way out is Cancel.

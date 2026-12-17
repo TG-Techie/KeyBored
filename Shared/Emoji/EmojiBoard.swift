@@ -48,6 +48,13 @@ public final class EmojiBoard {
     "\u{263A}\u{FE0F}", "\u{1F60A}", "\u{1F618}", "\u{1F62D}", "\u{1F629}",
   ]
 
+  /// What is used most, filled out from `unlearned` until there are as many: the panel's
+  /// Frequently Used, and what a search offers before anything is typed, so the two are one list.
+  static func frequentlyUsed(_ learned: [String]) -> [String] {
+    let unused = unlearned.filter { !learned.contains($0) }
+    return learned + unused.prefix(max(0, unlearned.count - learned.count))
+  }
+
   init(catalog: EmojiCatalog, memory: EmojiMemory) {
     let tones = memory.tones()
     func items(_ texts: [String]) -> [Item] {
@@ -55,12 +62,11 @@ public final class EmojiBoard {
     }
     var sections: [Section] = []
     if let history = memory.history() {
-      let unused = Self.unlearned.filter { !history.frequent.contains($0) }
-      let padding = unused.prefix(max(0, Self.unlearned.count - history.frequent.count))
       sections = [
         Section(title: "Today", tab: .recent, items: items(history.today)),
         Section(
-          title: "Frequently Used", tab: .recent, items: items(history.frequent + padding)),
+          title: "Frequently Used", tab: .recent,
+          items: items(Self.frequentlyUsed(history.frequent))),
       ]
     }
     sections += EmojiCategory.allCases.map { category in
@@ -115,10 +121,11 @@ public final class EmojiSearch {
     self.catalog = catalog
     index = EmojiIndex(catalog)
     tones = memory.tones()
-    frequent = memory.history()?.frequent ?? []
+    // With the history off nothing has been learned, and the list is the one stock starts from.
+    frequent = EmojiBoard.frequentlyUsed(memory.history()?.frequent ?? [])
     keys = KeyboardController(
       width: keyboard.geometry.width, lexicon: Lexicon(entries: []), document: document,
-      skips: NoVerbatimSkips(), autocorrection: { .off }, periodShortcut: { false })
+      strip: .emojiSearch, skips: NoVerbatimSkips(), autocorrection: { .off }, periodShortcut: { false })
     keys.inputModeKey = keyboard.inputModeKey
     keys.resize(width: keyboard.geometry.width, posture: keyboard.geometry.metrics.posture)
     find()

@@ -8,6 +8,9 @@
 import UIKit
 
 /// The strip while an emoji is being searched for: what has been typed, and what it finds.
+///
+/// It is the whole of what is over the keys, `KeyboardMetrics.Strip.emojiSearch` tall, and
+/// `EmojiPanelMetrics` places the field and the results in it.
 final class EmojiSearchStrip: UIView {
   var onEmoji: ((String) -> Void)?
   var onClose: (() -> Void)?
@@ -32,11 +35,12 @@ final class EmojiSearchStrip: UIView {
   private var items: [EmojiBoard.Item] = []
   private var typed = ""
   private var typedBeforeCaret = ""
+  let metrics: EmojiPanelMetrics
 
   private static let queryFont = UIFont.systemFont(ofSize: 16)
-  private static let pointSize: CGFloat = 27
 
-  init() {
+  init(metrics: EmojiPanelMetrics) {
+    self.metrics = metrics
     flow.scrollDirection = .horizontal
     flow.minimumLineSpacing = 0
     results = UICollectionView(frame: .zero, collectionViewLayout: flow)
@@ -75,6 +79,7 @@ final class EmojiSearchStrip: UIView {
     results.backgroundColor = .clear
     results.showsHorizontalScrollIndicator = false
     results.alwaysBounceHorizontal = true
+    results.hidesEdgeEffects()
     results.dataSource = self
     results.delegate = self
     results.register(EmojiCell.self, forCellWithReuseIdentifier: EmojiCell.identifier)
@@ -107,23 +112,31 @@ final class EmojiSearchStrip: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let height = min(36, bounds.height - 2)
-    let top = (bounds.height - height) / 2
-    field.frame = CGRect(x: 6, y: top, width: bounds.width * 0.38, height: height)
-    closeButton.frame = CGRect(x: field.frame.maxX - 34, y: 0, width: 34, height: bounds.height)
+    // A microphone that is on keeps the strip's end, and a field that reached it stops short of it.
+    field.frame = metrics.searchFieldFrame
+    field.frame.size.width = min(field.frame.width, bounds.width - 2 * field.frame.minX)
+    let height = field.frame.height
+    closeButton.frame = CGRect(
+      x: field.frame.maxX - 34, y: field.frame.minY, width: 34, height: height)
     glass.frame = CGRect(x: 6, y: 0, width: 22, height: height)
     let room = CGRect(x: 32, y: 0, width: field.bounds.width - 32 - 34, height: height)
     queryLabel.frame = room
     let width = (typedBeforeCaret as NSString).size(withAttributes: [.font: Self.queryFont]).width
-    caret.frame = CGRect(x: room.minX + min(width, room.width), y: 9, width: 2, height: height - 18)
+    caret.frame = CGRect(
+      x: room.minX + min(width, room.width), y: height / 4, width: 2, height: height / 2)
 
-    let left = field.frame.maxX + 6
-    results.frame = CGRect(x: left, y: 0, width: bounds.width - left, height: bounds.height)
+    results.frame = metrics.searchResultsFrame
+    results.frame.size.width = max(0, bounds.width - results.frame.minX)
     noResults.frame = results.frame
-    flow.itemSize = CGSize(width: 42, height: bounds.height)
+    let pitch = metrics.searchResultPitch
+    flow.itemSize = CGSize(width: pitch, height: results.frame.height)
+    let inset = metrics.searchResultLeadingInset - pitch / 2
+    results.contentInset = UIEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
   }
 
   var itemsForTesting: [String] { items.map(\.text) }
+  var fieldFrameForTesting: CGRect { field.frame }
+  var resultsForTesting: UICollectionView { results }
 }
 
 extension EmojiSearchStrip: UICollectionViewDataSource, UICollectionViewDelegate {
@@ -133,7 +146,7 @@ extension EmojiSearchStrip: UICollectionViewDataSource, UICollectionViewDelegate
 
   func collectionView(_ view: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
     let cell = view.dequeueReusableCell(withReuseIdentifier: EmojiCell.identifier, for: path)
-    (cell as? EmojiCell)?.show(items[path.item], pointSize: Self.pointSize)
+    (cell as? EmojiCell)?.show(items[path.item], pointSize: metrics.searchResultPointSize)
     return cell
   }
 

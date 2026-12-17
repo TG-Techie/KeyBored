@@ -388,6 +388,31 @@ private struct Keyboard {
   #expect(view.dictationBarTextForTesting != nil)
 }
 
+/// Before a letter is typed the search offers the panel's Frequently Used, which is never empty:
+/// on 0.0.107 a phone that had learned nothing showed an empty row there.
+@MainActor @Test func anEmptySearchOffersThePanelsFrequentlyUsed() throws {
+  let fresh = Keyboard()
+  fresh.strike(.emoji)
+  guard case .emoji(let board) = fresh.controller.face else {
+    Issue.record("the smiley did not open the panel")
+    return
+  }
+  let frequentlyUsed = try #require(board.sections.first { $0.title == "Frequently Used" })
+  fresh.controller.searchEmoji()
+  #expect(fresh.search?.results.map(\.text) == frequentlyUsed.items.map(\.text))
+  #expect(fresh.search?.results.map(\.text) == EmojiBoard.unlearned)
+
+  let used = Keyboard()
+  used.controller.insertEmoji("\u{1F980}")
+  used.controller.searchEmoji()
+  #expect(used.search?.results.first?.text == "\u{1F980}")
+  #expect(used.search?.results.count == EmojiBoard.unlearned.count)
+
+  let off = EmojiSearch(
+    catalog: .shared, memory: memory(keeps: false), like: fresh.controller)
+  #expect(off.results.map(\.text) == EmojiBoard.unlearned)
+}
+
 @MainActor @Test func theSearchStripShowsWhatIsFound() {
   let keyboard = Keyboard()
   keyboard.controller.searchEmoji()
@@ -395,6 +420,47 @@ private struct Keyboard {
   let view = view(for: keyboard)
   #expect(view.emojiStripForTesting?.itemsForTesting.first == "\u{1F355}")
   #expect(view.emojiPanelForTesting == nil)
+}
+
+/// Stock's search keeps the emoji keyboard's height: the field where the panel's pill was, its
+/// results under it, and the keys below those. SPEC.md A.107.
+@MainActor @Test func aSearchIsAsTallAsThePanelWithTheFieldWhereThePillWas() throws {
+  let keyboard = Keyboard()
+  keyboard.strike(.emoji)
+  let panelHeight = keyboard.controller.heightOverTheKeys
+  keyboard.controller.searchEmoji()
+  #expect(keyboard.controller.heightOverTheKeys == panelHeight)
+  #expect(panelHeight > 0)
+
+  let view = view(for: keyboard)
+  let strip = try #require(view.emojiStripForTesting)
+  let panel = EmojiPanelMetrics(keyboard.controller.geometry.metrics)
+  #expect(strip.fieldFrameForTesting == panel.searchFrame)
+  let results = strip.resultsForTesting.frame
+  let firstRowTop = keyboard.controller.keysOnScreen.geometry.keys.map(\.frame.minY).min()!
+  #expect(results.minY >= strip.fieldFrameForTesting.maxY)
+  #expect(results.maxY <= firstRowTop)
+  #expect(results.height >= 40)
+  #expect(firstRowTop == keyboard.controller.geometry.metrics.barHeight + panelHeight)
+  #expect(strip.frame.maxY == firstRowTop)
+}
+
+/// iOS 26 blurs what sits under a scroll view's edge, which on a phone smeared the section titles
+/// along the top of the grid.
+@available(iOS 26, *)
+@MainActor @Test func theEmojiDoNotBlurAtTheirEdges() throws {
+  let keyboard = Keyboard()
+  keyboard.strike(.emoji)
+  let grid = try #require(view(for: keyboard).emojiPanelForTesting?.gridForTesting)
+  keyboard.controller.searchEmoji()
+  let results = try #require(view(for: keyboard).emojiStripForTesting?.resultsForTesting)
+  for scroll in [grid, results] as [UIScrollView] {
+    for effect in [
+      scroll.topEdgeEffect, scroll.leftEdgeEffect, scroll.bottomEdgeEffect, scroll.rightEdgeEffect,
+    ] {
+      #expect(effect.isHidden)
+    }
+  }
 }
 
 // MARK: - Drawing

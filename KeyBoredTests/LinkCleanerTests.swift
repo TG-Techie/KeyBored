@@ -151,13 +151,21 @@ import Testing
 
 // MARK: - The setting, and what it is by default
 
-/// **Off by default**, so the mechanism existing changes nothing about what anybody pastes
-/// until the setting is turned on.
+/// **On when nobody has said otherwise**, and a stored choice either way is kept. Asked of the pure
+/// function, because a container that some earlier run wrote to cannot be made to read absent.
+@Test func pasteCleaningIsOnUntilItIsTurnedOff() {
+  #expect(SharedSettings.cleansLinks(stored: nil))
+  #expect(SharedSettings.cleansLinks(stored: true))
+  #expect(!SharedSettings.cleansLinks(stored: false))
+}
+
+/// With it off, what was copied is what arrives, byte for byte.
 @MainActor
-@Test func pasteCleaningIsOffUntilItIsAskedFor() {
+@Test func aPasteIsUntouchedWhenTheSettingIsOff() {
   let document = PasteSink()
   let controller = KeyboardController(
     width: 402, lexicon: EnglishLexicon.make(), document: document)
+  controller.cleansPastedLinks = { false }
 
   controller.insertPastedText("https://example.com/a?utm_source=x")
   #expect(document.text == "https://example.com/a?utm_source=x")

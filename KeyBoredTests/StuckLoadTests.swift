@@ -4,6 +4,7 @@
 //
 // References:
 //   SPEC.md Appendix A.104 — a load that cannot be ended, and everything that used to wait for it.
+//   SPEC.md Appendix A.113 — the trail that says where a load stopped.
 
 import AVFoundation
 import FluidAudio
@@ -32,7 +33,9 @@ private final class HeldEngine: DictationEngine, @unchecked Sendable {
 
   func availability(of model: DictationModel) async -> DictationModelAvailability { .ready }
   func prepare(_ model: DictationModel, progress: @escaping @Sendable (Double) -> Void) async throws {}
-  func load(_ model: DictationModel) async throws {
+  func load(_ model: DictationModel, part: @escaping @Sendable (String) -> Void) async throws {
+    part("Preprocessor.mlmodelc")
+    part("Encoder.mlmodelc")
     await withUnsafeContinuation { continuation in
       lock.withLock {
         counts.loads += 1
@@ -178,6 +181,26 @@ struct StuckLoadTests {
     engine.land()
     await eventually("it was let go of") { engine.unloads == before + 1 }
     #expect(!recorder.isModelResident)
+  }
+
+  /// Copy Diagnostics names the part a load is stuck in and the wait that gave up on it, and the
+  /// load's own line reads as not returned until it lands (A.113).
+  @Test func aStuckLoadSaysWhereItStoppedInTheDiagnostics() async {
+    let engine = HeldEngine()
+    let recorder = recorder(engine, limit: 0.1)
+    await recorder.warmSelectedEngine()
+    let stuck = recorder.loadTrail.lines
+    #expect(stuck.count == 4)
+    #expect(stuck[0].hasPrefix("load held-model, app ") && stuck[0].hasSuffix(" not returned"))
+    #expect(stuck[1].hasPrefix("  Preprocessor.mlmodelc ") && stuck[1].contains(" returned "))
+    #expect(stuck[2].hasPrefix("  Encoder.mlmodelc ") && stuck[2].hasSuffix(" not returned"))
+    #expect(stuck[3].hasPrefix("gave up waiting for held-model after 0 s"))
+    #expect(recorder.diagnosticReport.contains("model loads:\n  load held-model"))
+    engine.land()
+    await eventually("the late load counts") { recorder.isModelResident }
+    let landed = recorder.loadTrail.lines
+    #expect(landed[0].hasSuffix(" (loaded)"))
+    #expect(landed[2].hasPrefix("  Encoder.mlmodelc ") && landed[2].contains(" returned "))
   }
 
   /// Parakeet's library stays offline unless the person is downloading the model.

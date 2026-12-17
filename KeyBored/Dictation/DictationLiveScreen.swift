@@ -29,6 +29,7 @@ import UIKit
 /// shown rather than re-requested where it was already granted.
 struct DictationLiveScreen: View {
   @Environment(DictationRecorder.self) private var recorder
+  @State private var diagnosticsCopy = CopyConfirmation(idleTitle: "Copy Diagnostics")
 
   private var state: DictationRecorder.DictationState { recorder.state }
 
@@ -65,9 +66,11 @@ struct DictationLiveScreen: View {
         // start, so a report does not become a round of questions. The technical detail is on the
         // clipboard, not drawn here. AGENTS.md, "Who the app's text is written for".
         Section {
-          Button("Copy Diagnostics") {
-            UIPasteboard.general.string = recorder.diagnosticReport
+          Button(diagnosticsCopy.title, systemImage: diagnosticsCopy.symbol) {
+            diagnosticsCopy.copy(recorder.diagnosticReport)
           }
+          .contentTransition(.symbolEffect(.replace))
+          .sensoryFeedback(.success, trigger: diagnosticsCopy.justCopied) { _, copied in copied }
         } footer: {
           Text(SettingsFooter.copyDiagnostics)
         }

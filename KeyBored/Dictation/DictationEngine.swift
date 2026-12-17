@@ -71,7 +71,11 @@ protocol DictationEngine: AnyObject, Sendable {
   /// model already loaded returns at once; loading a different one replaces it. The coordinator
   /// calls this on launch and each foreground, never on the hold, so a warm app's dictation
   /// starts with only capture. RAM is a state the app owns, not the keyboard.
-  func load(_ model: DictationModel) async throws
+  ///
+  /// `part` is called with the name of each part of the load as it begins, one after another, so a
+  /// load that never returns says which part it is in (SPEC.md A.113). An engine whose load has no
+  /// parts worth naming need not call it.
+  func load(_ model: DictationModel, part: @escaping @Sendable (String) -> Void) async throws
   /// Whether `model` is in memory right now, so the coordinator can tell a warm start (capture
   /// only) from a cold one (a load the person sees as "Preparing").
   func isLoaded(_ model: DictationModel) async -> Bool

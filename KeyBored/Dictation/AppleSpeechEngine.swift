@@ -105,7 +105,7 @@ final class AppleSpeechEngine: DictationEngine, @unchecked Sendable {
   /// warm: "loaded" for this engine is the locale's assets being installed and reserved, which
   /// `prepare` does and `availability` reads. `load` therefore only confirms that, so the
   /// coordinator can warm both engines through the same call.
-  func load(_ model: DictationModel) async throws {
+  func load(_ model: DictationModel, part: @escaping @Sendable (String) -> Void) async throws {
     guard await availability(of: model) == .ready else {
       throw DictationEngineError.modelNotReady(model.displayName)
     }

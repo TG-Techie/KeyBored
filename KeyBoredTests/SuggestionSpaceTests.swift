@@ -29,7 +29,7 @@ private func field(_ traits: DocumentTraits = .unspecified) -> (KeyboardControll
   field.traits = traits
   let controller = KeyboardController(
     width: 430, lexicon: EnglishLexicon.make(), document: field, autocorrection: { .standard },
-    periodShortcut: { true })
+    periodShortcut: { true }, smartPunctuation: { true })
   return (controller, field)
 }
 

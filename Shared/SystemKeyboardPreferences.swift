@@ -12,10 +12,10 @@ import Foundation
 /// What iOS knows about how a person wants a keyboard to behave, that this keyboard is
 /// allowed to read, and the only code in this project that opens iOS's keyboard preferences.
 ///
-/// **Two keys, and they are preferences rather than interfaces.** Settings, General, Keyboard
+/// **Three keys, and they are preferences rather than interfaces.** Settings, General, Keyboard
 /// writes each switch into `com.apple.keyboard.preferences`, and A.51 measured that this
 /// extension can read that domain in another process with `hasFullAccess` false. Nothing in
-/// the SDK declares either key, so each can stop being there — the answers are optional, and
+/// the SDK declares any of them, so each can stop being there — the answers are optional, and
 /// "could not tell" is a value callers have to handle rather than a silent `false`.
 ///
 /// **The read is taken fresh every time and never cached.** A.51 held one presentation open
@@ -26,6 +26,7 @@ public enum SystemKeyboardPreferences {
   static let domain = "com.apple.keyboard.preferences"
   static let hapticsKey = "KeyboardVisceral"
   static let periodShortcutKey = "KeyboardPeriodShortcut"
+  static let smartPunctuationKey = "SmartQuotesEnabled"
 
   /// Whether the system's own keyboard haptics are switched on, or `nil` when the
   /// preference is absent or could not be read at all.
@@ -40,6 +41,18 @@ public enum SystemKeyboardPreferences {
   /// could not be read. A.96 measured it absent on a fresh device whose switch draws on, and
   /// written as 0 or 1 from the first flip.
   public static var periodShortcutEnabled: Bool? { flag(periodShortcutKey) }
+
+  /// Whether Settings' Smart Punctuation switch is on, or `nil` when the preference is absent
+  /// or could not be read.
+  ///
+  /// **Settings writes two keys for the one switch, and stock reads one.** Flipping Smart
+  /// Punctuation off wrote `SmartQuotesEnabled = 0` and `SmartDashesEnabled = 0`, and back on
+  /// wrote 1 and 1 (simulator, iOS 26.5, 2026-12-17). Stock's keyboard followed
+  /// `SmartQuotesEnabled` alone: with it 0 and the other 1, quotes, `--` and `...` all went in
+  /// as typed; with it 1 and `SmartDashesEnabled` 0, all three were still converted. So this
+  /// is the key for the whole switch, and the other is not read. The key is absent on a device
+  /// whose switch was never touched, and stock converts there, so absent means on.
+  public static var smartPunctuationEnabled: Bool? { flag(smartPunctuationKey) }
 
   private static func flag(_ key: String) -> Bool? {
     guard let defaults = UserDefaults(suiteName: domain) else { return nil }

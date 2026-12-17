@@ -3,28 +3,43 @@
 // This file is permitted to be edited by AI models and agents.
 //
 // References:
-//   SPEC.md Appendix A.10 for the measurements every case below came from.
+//   SPEC.md Appendix A.10 for the quote measurements of 2026-09-06, and Appendix A.114 for
+//   the quote table, dashes, ellipsis and the system switch, measured 2026-12-17.
 
-/// What the quote keys actually put in the field.
+/// What the keys that stock's Smart Punctuation touches actually put in the field: the two
+/// quote keys, the hyphen, and the period.
 ///
-/// The keys are drawn with the curly glyphs, because stock draws them that way — the cap
-/// says `’` and `”`, not `'` and `"`. But the glyph on the cap is not the character that
+/// **One function decides it, from what is in front of the cursor and the two switches.**
+/// `strike(_:after:quotes:dashes:)` is the only code that turns one of these characters into
+/// the text that goes in, so a quote that is curly while Settings says straight, or a `--`
+/// that stays two hyphens while Settings says smart, is not a defect that can be patched in
+/// one place and left in another. Whether the switches are on is decided by the caller:
+/// Settings' Smart Punctuation (`SystemKeyboardPreferences.smartPunctuationEnabled`) and the
+/// field's own refusal (`DocumentTraits`).
+///
+/// The quote keys are drawn with the curly glyphs, because stock draws them that way — the
+/// cap says `’` and `”`, not `'` and `"`. But the glyph on the cap is not the character that
 /// goes in: stock picks the opening or the closing form from what is already in front of
 /// the cursor, so one key produces two characters and the cap can only show one of them.
 ///
-/// Every case here was read off a simulator on 2026-09-06 by typing with the stock
-/// keyboard and then copying the field, so the codepoint comes from the pasteboard rather
-/// than from a screenshot of a glyph — `‘` and `’` are a few pixels apart at 3x and
-/// telling them apart by eye is exactly the mistake SPEC.md Appendix A.9 is about:
+/// Every case here was read off a simulator by typing with the stock keyboard and then
+/// copying the field, so the codepoint comes from the pasteboard rather than from a
+/// screenshot of a glyph — `‘` and `’` are a few pixels apart at 3x and telling them apart
+/// by eye is exactly the mistake SPEC.md Appendix A.9 is about.
 ///
-///     (empty field) '   →  U+2018    "A "  '  →  U+2018    "("  '  →  U+2018
-///     "A"           '   →  U+2019    "5"   '  →  U+2019
-///     (empty field) "   →  U+201C    "“"   "  →  U+201D
+/// **A quote opens after nothing, after whitespace, and after the characters in `openers`;
+/// it closes after everything else.** The table is stock's and not a principle: `<`, `=`
+/// and `@` open and `>`, `+` and `#` close, and nothing about either set says why, so it is
+/// a list rather than a character class. The one rule with a shape is the nesting pair,
+/// which is why this is not a paired-quote state machine: stock closes after its *own*
+/// opening quote — `“` then `"` is `“”` — and opens after the other kind's, so `“` then `'`
+/// is `“‘` and `‘` then `"` is `‘“`.
 ///
-/// The last of those is why the rule below is "opening after nothing, whitespace or an
-/// opening bracket, closing otherwise" rather than a paired-quote state machine: stock
-/// closes after its own opening quote, which a state machine tracking open pairs would
-/// not do.
+/// **Dashes and the ellipsis follow the same switch as the quotes**, and are decided at the
+/// character that completes them, not later: the second hyphen of `--` becomes an em dash
+/// there and then, or an en dash when a digit sits directly in front (`1--` is `1–`, and
+/// `1 --` is `1 —`), and the third period of `...` becomes `…`. A third hyphen after the dash
+/// is a hyphen, and a fourth period after the ellipsis is a period.
 public enum SmartPunctuation {
   /// The apostrophe key's cap glyph, and the character it produces mid-word.
   public static let apostrophe: Character = "\u{2019}"
@@ -38,30 +53,87 @@ public enum SmartPunctuation {
   public static let openingSingleQuote: Character = "\u{2018}"
   public static let openingDoubleQuote: Character = "\u{201C}"
 
-  /// The text a strike on `character` inserts, given what sits before the cursor.
+  public static let enDash: Character = "\u{2013}"
+  public static let emDash: Character = "\u{2014}"
+  public static let ellipsis: Character = "\u{2026}"
+
+  /// The two quote keys, which share one rule and differ only in what opening after the
+  /// other's opening quote means.
+  public enum Quote: Sendable {
+    case single, double
+  }
+
+  /// What one strike puts in the field: the text, and how many characters in front of the
+  /// cursor it takes out first.
   ///
-  /// Anything that is not one of the two quote keys is inserted exactly as struck, which
-  /// is the whole of the numbers and symbols planes apart from those two.
-  public static func text(for character: Character, after previous: Character?) -> String {
-    switch character {
-    case apostrophe: return opensQuote(after: previous) ? String(openingSingleQuote) : "\u{2019}"
-    case quote: return opensQuote(after: previous) ? String(openingDoubleQuote) : "\u{201D}"
-    default: return String(character)
+  /// **A dash and an ellipsis replace what is already there**, which a quote never does, so
+  /// the replacement is part of the answer rather than something the caller works out again
+  /// from the text.
+  public struct Strike: Equatable, Sendable {
+    public var erases: Int
+    public var text: String
+
+    public init(erases: Int = 0, text: String) {
+      self.erases = erases
+      self.text = text
     }
   }
 
-  /// The plain form, for a field that turned smart quotes off.
+  /// The rule for Settings' switch, as a pure function of the one input.
   ///
-  /// A field that sets `smartQuotesType = .no` — a code editor, a field taking a literal
-  /// — wants the ASCII character, and giving it a curly one would be this keyboard's own
-  /// bug rather than a match with stock. **What stock draws on the cap in such a field
-  /// was not observed**, and no field asking for `.no` has been found on this simulator
-  /// to check against; the cap keeps its curly glyph here either way.
-  public static func plain(for character: Character) -> String {
+  /// - Parameter systemPreference: `SystemKeyboardPreferences.smartPunctuationEnabled`.
+  ///
+  /// On when nothing is known, and the reason is stock's: the key is absent on a device whose
+  /// switch was never touched, and stock converts there. The same arrangement as
+  /// `PeriodShortcut.isEnabled(systemPreference:)`, for the same reason.
+  public static func isEnabled(systemPreference: Bool?) -> Bool {
+    systemPreference ?? true
+  }
+
+  /// The live answer, asked at each quote, hyphen and period struck.
+  public static var isEnabled: Bool {
+    isEnabled(systemPreference: SystemKeyboardPreferences.smartPunctuationEnabled)
+  }
+
+  /// What a strike on `character` inserts, given the text in front of the cursor.
+  ///
+  /// Anything that is not one of the four keys above is inserted exactly as struck, which is
+  /// the whole of the numbers and symbols planes apart from them.
+  ///
+  /// - Parameters:
+  ///   - before: the text in front of the cursor, `nil` when the host does not say, which
+  ///     reads as the start of the field.
+  ///   - quotes: whether the quote keys may produce curly characters.
+  ///   - dashes: whether `--` and `...` may be replaced. Also false when the caller cannot
+  ///     take characters back out, because a live selection would be deleted in their place.
+  public static func strike(
+    _ character: Character, after before: String?, quotes: Bool, dashes: Bool,
+  ) -> Strike {
     switch character {
-    case apostrophe: return "'"
-    case quote: return "\""
-    default: return String(character)
+    case apostrophe:
+      guard quotes else { return Strike(text: "'") }
+      return Strike(text: String(curly(.single, after: before?.last)))
+    case quote:
+      guard quotes else { return Strike(text: "\"") }
+      return Strike(text: String(curly(.double, after: before?.last)))
+    case "-" where dashes && before?.last == "-":
+      // A digit directly in front of the pair makes it a range: `1--2` is `1–2`.
+      let digitBefore = before?.dropLast().last?.isNumber == true
+      return Strike(erases: 1, text: String(digitBefore ? enDash : emDash))
+    case "." where dashes && before?.hasSuffix("..") == true:
+      return Strike(erases: 2, text: String(ellipsis))
+    default:
+      return Strike(text: String(character))
+    }
+  }
+
+  /// The curly character a quote key gives after `previous`.
+  static func curly(_ quote: Quote, after previous: Character?) -> Character {
+    switch (quote, opens(quote, after: previous)) {
+    case (.single, true): return openingSingleQuote
+    case (.single, false): return apostrophe
+    case (.double, true): return openingDoubleQuote
+    case (.double, false): return self.quote
     }
   }
 
@@ -76,13 +148,29 @@ public enum SmartPunctuation {
     character == apostrophe
   }
 
-  /// Opening after nothing, after whitespace, and after an opening bracket; closing after
-  /// everything else. The bracket set is the three ASCII pairs plus the same three the
-  /// symbols plane draws, so `('` and `['` behave alike. Also read by
-  /// `TranscriptFollower.separator`, to tell a straight quote that opened from one that closed.
-  static func opensQuote(after previous: Character?) -> Bool {
+  /// The characters a quote opens after, besides whitespace and the start of the field.
+  ///
+  /// Measured against stock in Messages on an iPhone 17 Pro Max simulator running iOS 26.5,
+  /// 2026-12-17, by typing `x`, the character, then each quote key and a letter, and reading
+  /// the field back off the pasteboard: both quotes opened after each of these and closed
+  /// after every other ASCII punctuation character tried (`) ] } > + * & # $ % ^ _ \ | ~ `` ` ``
+  /// `, . ! ? : ;`), after `’`, `”`, `…`, `«`, `»` and `•`, and after a letter or a digit.
+  /// SPEC.md Appendix A.114.
+  static let openers: Set<Character> = [
+    "(", "[", "{", "<", "=", "@", "-", "/", enDash, emDash,
+  ]
+
+  /// Whether `quote` opens after `previous`.
+  ///
+  /// Also read by `DictationTranscript.separator`, to tell a straight quote that opened from
+  /// one that closed.
+  static func opens(_ quote: Quote, after previous: Character?) -> Bool {
     guard let previous else { return true }
-    if previous.isWhitespace { return true }
-    return "([{".contains(previous)
+    if previous.isWhitespace || openers.contains(previous) { return true }
+    // The nesting pair: stock closes after its own opening quote and opens after the other's.
+    switch (quote, previous) {
+    case (.single, openingDoubleQuote), (.double, openingSingleQuote): return true
+    default: return false
+    }
   }
 }

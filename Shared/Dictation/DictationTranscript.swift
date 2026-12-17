@@ -290,7 +290,8 @@ public struct TranscriptFollower: Equatable, Sendable {
     case "(", "[", "{", SmartPunctuation.openingDoubleQuote, SmartPunctuation.openingSingleQuote:
       return ""
     case "\"", "'":
-      return SmartPunctuation.opensQuote(after: fieldBefore.dropLast().last) ? "" : " "
+      let quote: SmartPunctuation.Quote = previous == "\"" ? .double : .single
+      return SmartPunctuation.opens(quote, after: fieldBefore.dropLast().last) ? "" : " "
     default:
       return " "
     }
